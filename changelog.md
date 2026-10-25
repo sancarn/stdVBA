@@ -377,3 +377,4 @@ Before `08/07/2021` a change log was not kept. We have retrospectively gone back
 - 2026-04-13 `stdHTTP` FIX - Fix options leftover from when we used dictionary objects.
 - 2026-04-13 `stdJSON` FIX - `Typeof item is stdJSON` will fail if `item` is `nothing`.
 - 2026-04-13 `stdWebView` FIX - Fix compile error in `Cookie` `Get` property
+- 2026-10-25 `stdRuntime` WIP - Added a build-guarded x64 VBA7 prototype for printing and capturing caller-frame local names, types, and formatted values without VBOM, with live runtime tests and investigation tools.
