@@ -441,8 +441,12 @@ Public Function ToString(Optional ByVal pretty As Boolean = False, Optional ByVa
       Dim vKeys: vKeys = This.children.keys()
       ub = UBound(vKeys)
       For i = 0 To ub
-        If TypeOf vVals(i) Is stdJSON Then
-          sValue = LTrim(vVals(i).ToString(pretty, prettyIndent, depth + 1))
+        If VarType(vVals(i)) = vbObject Then
+          If vVals(i) Is Nothing Then
+            sValue = "null"
+          ElseIf TypeOf vVals(i) Is stdJSON Then
+            sValue = LTrim(vVals(i).ToString(pretty, prettyIndent, depth + 1))
+          End If
         Else
           sValue = simpleStringify(vVals(i))
         End If
