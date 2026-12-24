@@ -4,9 +4,10 @@
 execution frames without using VBOM, reading source code, instrumenting callers,
 changing debugger mode, or downloading symbols at runtime.
 
-**This is a working, build-specific research prototype, not a portable VBA
-reflection API.** It currently accepts only the two Windows x64 VBE7
-binaries described below. Other builds raise an error before internal calls.
+**Experimental Windows x64 VBE7 support.** The class uses a built-in profile
+when available. On other builds it automatically tries RTTI discovery.
+Even a complete match can leave incompatible frame or object layouts.
+Test in a disposable document first. Native calls can crash Office.
 
 ## Example
 
@@ -163,7 +164,7 @@ compilation can make comparisons with text file lines misleading.
 
 ## Finding the label for an error
 
-On Windows x64 VBE7 7.01.1164, `ErrorLabel` reads the label for the saved
+On Windows x64 VBE7, `ErrorLabel` reads the label for the saved
 error site in an active handler. Use it before `Resume Next` to report each
 error separately.
 
@@ -231,8 +232,8 @@ body as for a forward jump. An unconditional backward jump, an empty body
 or a jump across another branch raises error 5.
 
 **Make sure the condition becomes false.** The check recognizes the shape
-of the loop and cannot prove termination. Use a disposable document on the
-verified Windows x64 VBE7 7.01.1164 build. This technique edits the live
+of the loop and cannot prove termination. Use a disposable document.
+This technique edits the live
 execution frame and unsupported layouts can crash Office.
 
 ## Catching an inline error
@@ -266,8 +267,8 @@ site, so `ErrorLine` returns zero, `ErrorLabel` returns an empty string and
 `Resume Next` cannot resume the block.
 
 **Inline Try and JumpToLine edit a live VBA execution frame.** Both are
-experimental and restricted to the verified Windows x64 VBE7 7.01.1164
-binary in run mode. Use a disposable document and Break on Unhandled Errors.
+experimental and require run mode. They use the same profile or RTTI lookup
+as other native operations. Use a disposable document and Break on Unhandled Errors.
 Keep the opening and closing statements on separate lines. Do not replace
 the handler inside the block, jump out, retain the temporary, edit the code
 while it runs, or enter from an active error handler. Avoid breakpoints,
@@ -330,7 +331,7 @@ The default `stackIndex:=0` reads the direct caller. Internally, `FormatStr`
 calls `GetVars(1, False)` to skip its own frame. Use `stackIndex:=1` to
 read the parent of the caller.
 The range is 0 to 1022 because the formatter occupies a frame. Automatic
-capture requires the supported VBE build. `FormatStr` also accepts a keyed
+capture requires a profile or successful RTTI discovery. `FormatStr` also accepts a keyed
 `GetVars` collection as its second argument. A supplied collection skips
 stack inspection and takes precedence over `stackIndex`. For example, this
 works even on an unsupported build.
@@ -436,14 +437,20 @@ new expansion path has only been exercised live on 7.01.1164.
 
 The version string alone is insufficient. The class checks the PE signature,
 timestamp, image size, and checksum. These identify the profile; they are not
-a security or integrity guarantee. An Office update can make this prototype
-reject the new DLL. Do not remove the check or reuse its internal addresses for
-a different DLL.
+a security or integrity guarantee. If neither profile matches, the class
+resolves entries from the loaded DLL using RTTI. It caches the result on the
+instance only after all 61 entries resolve to distinct, nonzero RVAs.
+Missing or duplicate entries raise `vbObjectError + 2100` before native
+dispatch. No partial table is reused on the next call.
+
+Inline `Try`, `JumpToLine` and `ErrorLabel` have no additional version gate.
+They still assume the observed execution frame layout. The checks on run
+mode, statement boundaries and jump destinations cannot verify that layout.
 
 ### Native line execution
 
 Neither function is exported by name on 7.01.1164. The class resolves each
-address relative to the loaded VBE7 base after checking the binary profile.
+address relative to the loaded VBE7 base using the selected profile or RTTI.
 
 | Windows x64 VBE7 | `EbExecuteLine` RVA | `EbMode` RVA |
 | --- | --- | --- |
@@ -510,7 +517,7 @@ argument types. No executable thunk is needed for this first implementation.
 `ParamArray` values must be copied into owned Variants before passing their
 addresses to `DispCallFunc`; their original wrappers can be by-reference.
 
-Checked reads and the build guard reduce accidental misuse, but undocumented
+Checked reads and address validation reduce accidental misuse, but undocumented
 native calls can still crash a host for an untested frame shape. This remains
 experimental. Stack inspection of Immediate window frames, suspended debugger frames,
 cross-project calls, protected/compiled projects, Mac, and 32-bit hosts are not
@@ -520,13 +527,13 @@ validated. Use a disposable document for further investigation.
 
 In a disposable Windows x64 Office project, import the class and test modules
 listed below. In the Immediate window run `Debug.Print stdRuntimeTests.RuntimeRttiProbe()`
-to list candidate RVAs in hex. This works independently of the build allowlist.
+to list candidate RVAs in hex. This works independently of the built-in profiles.
 A zero means the path did not resolve. An unsupported PE layout fails the probe.
 
 The project-local `stdRuntime.protProbeRTTI()` returns a collection keyed by
 `ERuntimeProc` name. Each row contains the name, candidate RVA and a comparison
 RVA (zero by default). Passing `True` loads the verified profile **after**
-discovery and requires a supported build. `RuntimeRttiTests()` checks both
+discovery and requires a built-in profile, even after a successful fallback. `RuntimeRttiTests()` checks both
 modes and reports every missing or mismatched entry.
 
 The probe copies four sections of the loaded VBE7 image. It finds an MSVC
@@ -546,8 +553,9 @@ downloads nothing and never installs or calls its candidates.
 On 7.01.1164, all 61 entries matched the existing profile in Word and Excel
 16.0 x64. The signatures were derived on that build. Other builds may
 change vtable slots, instructions or structure layouts. Even a complete
-set of candidates cannot establish ABI compatibility. The existing build
-guard remains in force for every native operation.
+set of candidates cannot establish ABI compatibility. The diagnostic probe
+only reports candidates. Native operations separately resolve and validate
+the full table before using it on an unknown build.
 
 ## Tests
 
@@ -574,7 +582,13 @@ evaluation, a check-only assignment, scalar and array results, Excel workbook
 and Range references, direct class creation, module enumeration, independent
 callback outcomes, and the saved fault line before and after Resume.
 
-On 7.01.1164 the suite also checks label lookup across `Resume Next`, inactive
+To exercise the fallback on a known build, change `stamp = ReadLong(pe + 8)`
+to `stamp = 0` in a disposable copy of `EnsureRuntime` before importing.
+Run `RuntimeFallbackTests()` in that fresh project. It verifies that profile
+comparison fails both before and after the full runtime suite. This simulates
+a profile miss on the installed DLL. It cannot test a different DLL layout.
+
+The suite also checks label lookup across `Resume Next`, inactive
 branches, numeric and same-line labels, nested inline handlers, restoration of
 `On Error GoTo` and `On Error Resume Next`, forward skips, conditional backward loops
 and rejected destinations. The separate `TestProjectWrites` check changes project settings
@@ -599,6 +613,6 @@ before running it.
   installed or required for this prototype.
 
 Next work: lossless typed scalar/BSTR snapshots, broader frame
-coverage, and a version-independent resolver or additional verified profiles.
+coverage, and testing the fallback against additional VBE7 builds.
 Adding support for another build requires repeating native-call and structural
 validation; a matching function name alone does not validate the structure layout.

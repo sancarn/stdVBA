@@ -10,8 +10,8 @@ Attribute VB_Exposed = False
 '@module
 '@ai AI:X
 '@aidate 2026-10-25
-'@aidesc Codex implemented runtime inspection, aggregate expansion, object capture, string interpolation, mode inspection, line execution, diagnostics including native label lookup, callback and inline error handling, forward and conditional backward jumps, project properties and the read-only RTTI probe.
-'@description Inspect caller locals, interpolate strings, inspect errors, edit project properties, handle errors, skip statements, create classes and run VBA lines. Native calls require a verified Windows x64 VBE7 build (7.01.1158 or 7.01.1164).
+'@aidesc Codex implemented runtime inspection, aggregate expansion, object capture, string interpolation, mode inspection, line execution, diagnostics including native label lookup, callback and inline error handling, forward and conditional backward jumps, project properties and RTTI discovery with automatic fallback.
+'@description Inspect caller locals, interpolate strings, inspect errors, edit project properties, handle errors, skip statements, create classes and run VBA lines. Windows x64 VBE7 uses verified profiles first, then experimental RTTI discovery on unknown builds.
 
 Option Explicit
 
@@ -23,7 +23,7 @@ Public Enum EEbMode
 End Enum
 
 'Experimental Windows x64 VBA7 runtime inspection. No VBOM access.
-'Internal entry points are restricted to a verified VBE7 binary profile.
+'Unknown builds require a complete RTTI result.
 'Profile: x64 VBE7 7.01.1158; PDB 3EAFF352547D4EC0BEC708CC2C68D8AC, age 1.
 'Profile: x64 VBE7 7.01.1164; PDB C25AF616B3884388AB51D3CC40051A1A, age 1.
 'No VBOM, source parsing, registration, executable allocations, or symbol downloads.
@@ -148,7 +148,7 @@ Private Type TThis
   ErrorSource As String
   ErrorDescription As String
 #If Win64 Then
-  CanEditFrame As Boolean
+  UsingRTTI As Boolean
   Owner As stdRuntime
   GuardFrame As LongPtr
   GuardEnd As LongPtr
@@ -172,7 +172,7 @@ Private This As TThis
 ' End With
 ' If stdRuntime.Catch Then Debug.Print stdRuntime.ErrorDescription
 '@remark With a callback, only task.Run is guarded. Statements inside the With block run afterwards.
-'@remark Inline mode is experimental on Windows x64 VBE7 7.01.1164. Read Catch, CaughtModule, CaughtProcedure, CaughtLine and CaughtLabel on the receiver immediately after End With. Use only matching inline Try blocks for nested With statements. Do not branch out or replace the handler inside the block.
+'@remark Inline mode is experimental on Windows x64 VBE7. An incompatible frame layout can crash Office. Read Catch, CaughtModule, CaughtProcedure, CaughtLine and CaughtLabel on the receiver immediately after End With. Use only matching inline Try blocks for nested With statements. Do not branch out or replace the handler inside the block.
 Public Function Try(Optional ByVal task As Variant) As stdRuntime
   Dim outcome As New stdRuntime
   Set Try = outcome
@@ -307,7 +307,7 @@ End Property
 ' i = i + 1
 ' Debug.Print i
 ' If i < 5 Then stdRuntime.JumpToLine loopStart
-'@remark Experimental on Windows x64 VBE7 7.01.1164. Only simple straight-line statements can be skipped or repeated.
+'@remark Experimental on Windows x64 VBE7. An incompatible frame layout can crash Office. Only simple straight-line statements can be skipped or repeated.
 '@remark Backward jumps require an immediately preceding If comparing a local Long to a Long or integer literal. Ensure the condition eventually becomes false.
 Public Sub JumpToLine(ByVal lineNumber As Long)
 #If Win64 Then
@@ -371,7 +371,6 @@ Private Function StatementEnd(ByVal address As LongPtr, ByVal limit As LongPtr) 
 End Function
 
 Private Function AfterCall(ByVal frame As LongPtr, ByRef lines As TLines, ByVal member As String, ByVal remaining As Long) As LongPtr
-  If Not This.CanEditFrame Then Err.Raise vbObjectError + 2100, "stdRuntime." & member, "Frame editing requires Windows x64 VBE7 7.01.1164."
   If EbMode <> EbRun Or frame = 0 Then GoTo Invalid
   If ReadPtr(frame + &H50) <> 0 Then GoTo Invalid
   Dim info As LongPtr, typeData As LongPtr, definition As LongPtr, bos As LongPtr, ip As LongPtr
@@ -538,14 +537,13 @@ End Property
 
 'The nearest label at or before ErrorLine in the caller's handling procedure.
 '@returns - Label name or line number as text, or an empty string without a saved site or available label.
-'@remark Experimental on Windows x64 VBE7 7.01.1164. Read in an On Error GoTo handler before Resume.
+'@remark Experimental on Windows x64 VBE7. An incompatible frame layout can crash Office. Read in an On Error GoTo handler before Resume.
 '@example Failed:
 ' Debug.Print Err.Number, stdRuntime.ErrorLabel
 ' Resume Next
 Public Property Get ErrorLabel() As String
 #If Win64 Then
   EnsureRuntime "ErrorLabel"
-  If Not This.CanEditFrame Then Exit Property
   Dim frame As LongPtr, fault As LongPtr
   frame = CallerFrame()
   fault = ReadPtr(frame + &H50)
@@ -952,7 +950,7 @@ End Function
 'Read the current native VBA execution mode.
 '@returns - EbDesign (0), EbRun (1) or EbBreak (2). A running macro normally observes EbRun.
 '@example Debug.Print stdRuntime.EbMode
-'@remark The values differ from VBIDE.vbext_VBAMode. Requires a verified Windows x64 VBE7 build.
+'@remark The values differ from VBIDE.vbext_VBAMode. Requires a Windows x64 VBE7 profile or complete experimental RTTI discovery.
 Public Property Get EbMode() As EEbMode
 #If Win64 Then
   On Error GoTo Failed
@@ -973,7 +971,7 @@ End Property
 '@example Dim o As Object
 ' Set o = stdRuntime.EbExecuteLine("New Class1")
 ' Debug.Print stdRuntime.EbExecuteLine("1 + 1")
-'@remark Executes VBA with the host's permissions. Never pass untrusted text. Requires a verified Windows x64 VBE7 build.
+'@remark Executes VBA with the host's permissions. Never pass untrusted text. Requires a Windows x64 VBE7 profile or complete experimental RTTI discovery.
 '@remark An assignment takes precedence over a comparison. Use parentheses to force a comparison.
 '@remark Handle errors inside the called procedure or class initializer. Unhandled errors can display a VBE dialog.
 '@remark A nonzero native status raises vbObjectError + 2101 with the status in the description.
@@ -1613,7 +1611,7 @@ End Sub
 
 'Discover candidate RVAs in the loaded x64 VBE7 image without invoking them.
 '@protected
-'@param compareProfile - Include the verified profile for comparison after discovery. Requires a supported build. Default False.
+'@param compareProfile - Include the verified profile for comparison after discovery. Requires a built-in profile. Default False.
 '@returns - Collection keyed by ERuntimeProc name. Each row is Array(name, candidateRva, profileRva). Zero means unresolved or comparison disabled.
 '@remark Experimental. Matching code does not establish calling conventions or runtime structure layouts.
 Friend Function protProbeRTTI(Optional ByVal compareProfile As Boolean = False) As Collection
@@ -1637,7 +1635,7 @@ Friend Function protProbeRTTI(Optional ByVal compareProfile As Boolean = False) 
     "ProcTipSetDocOfProject ProcTipSetHelpFileOfProject ProcTipSetHelpContextOfProject ProcTipSetProjModified ProcProjectOfHandle " & _
     "ProcProtection")
   Dim rows As New Collection, i As Long, expected As Long
-  If compareProfile Then EnsureRuntime "protProbeRTTI"
+  If compareProfile Then EnsureRuntime "protProbeRTTI", True
   For i = 0 To ProcCount - 1
     If compareProfile Then expected = This.Offset(i)
     rows.Add Array(names(i), found(i), expected), names(i)
@@ -1946,7 +1944,31 @@ Private Function RttiTarget(ByRef img As TRttiImage, ByVal caller As Long, ByVal
   Loop
 End Function
 
-Private Sub EnsureRuntime(Optional ByVal member As String = "GetVars")
+'Commit a complete set only. A missing cleanup routine can be as dangerous
+'as a missing entry point.
+Private Sub LoadRttiOffsets(ByVal module As LongPtr, ByVal member As String)
+  Dim img As TRttiImage, found(0 To ProcCount - 1) As Long
+  ReadRttiImage img
+  If img.ImageBase <> module Then Err.Raise vbObjectError + 2100, "stdRuntime." & member, "VBE7 image changed during discovery."
+  ResolveRttiEntries img, found
+  Dim i As Long, j As Long
+  For i = 0 To ProcCount - 1
+    If found(i) = 0 Then GoTo Invalid
+    For j = 0 To i - 1
+      If found(i) = found(j) Then GoTo Invalid
+    Next
+  Next
+  For i = 0 To ProcCount - 1
+    This.Offset(i) = found(i)
+  Next
+  This.UsingRTTI = True
+  Exit Sub
+Invalid:
+  Err.Raise vbObjectError + 2100, "stdRuntime." & member, "Unsupported VBE7 binary. RTTI discovery returned missing or duplicate entries. Inspect protProbeRTTI() for details."
+End Sub
+
+Private Sub EnsureRuntime(Optional ByVal member As String = "GetVars", Optional ByVal profileOnly As Boolean = False)
+  If profileOnly And This.UsingRTTI Then GoTo NoProfile
   If This.Module <> 0 Then Exit Sub
   Dim module As LongPtr, pe As LongPtr
   module = GetModuleHandle(StrPtr("VBE7.DLL"))
@@ -2020,7 +2042,6 @@ Private Sub EnsureRuntime(Optional ByVal member As String = "GetVars")
     This.Offset(RecTypeVTable) = &H3BD118
     This.Offset(ProcInDescriptor) = &H2F7B18
   ElseIf stamp = &H6AF606C1 And imageSize = &H455000 And checksum = &H45623A Then
-    This.CanEditFrame = True
     This.Offset(ProcEbMode) = &HFD3DC
     This.Offset(ProcEbExecuteLine) = &HF0118
     This.Offset(ProcEbGetVersion) = &HFA368
@@ -2083,9 +2104,13 @@ Private Sub EnsureRuntime(Optional ByVal member As String = "GetVars")
     This.Offset(RecTypeVTable) = &H3BE148
     This.Offset(ProcInDescriptor) = &H2F8448
   Else
-    Err.Raise vbObjectError + 2100, "stdRuntime." & member, "Unsupported VBE7 binary. This prototype requires a verified x64 build (7.01.1158 or 7.01.1164)."
+    If profileOnly Then GoTo NoProfile
+    LoadRttiOffsets module, member
   End If
   This.Module = module
+  Exit Sub
+NoProfile:
+  Err.Raise vbObjectError + 2100, "stdRuntime." & member, "No built-in VBE7 profile for comparison."
 End Sub
 
 Private Function Native(ByVal proc As ERuntimeProc, ByVal returnType As Integer, ParamArray args() As Variant) As Variant
