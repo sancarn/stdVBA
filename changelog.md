@@ -500,3 +500,4 @@ The 2025-2026 entries were audited retrospectively against commits through `1bcb
 - 2026-12-24 `stdRuntime` WIP - Extended `JumpToLine` on Windows x64 VBE7 7.01.1164 to repeat a simple block when a Long comparison guards the backward jump. Forward jumps can also skip simple Long subtraction. Unconditional backward jumps still raise error 5.
 - 2026-12-24 `stdRuntime` WIP - Added `CurrentModule` and `CurrentProcedure` for the caller and `CaughtModule` and `CaughtProcedure` for inline Try failures.
 - 2026-12-24 `stdRuntime` WIP - Added `CaughtLabel` for inline `Try` and `ErrorLabel` for active `On Error GoTo` handlers. Both return the nearest named or numeric label at or before the failure in the handling procedure on Windows x64 VBE7 7.01.1164.
+- 2026-12-24 `stdRuntime` WIP - Added a read-only Windows x64 RTTI probe for 61 internal VBE7 entries. It can report candidates without symbols or a matching profile. Native calls still require a verified build.

@@ -1,7 +1,7 @@
 Attribute VB_Name = "stdRuntimeTests"
 '@module
 '@aidate 2026-12-24
-'@aidesc Codex added tests for aggregate expansion, object lifetimes, execution mode, line execution, error diagnostics including native label lookup, callback and inline handlers, jumps, class activation and project properties.
+'@aidesc Codex added tests for aggregate expansion, object lifetimes, execution mode, line execution, error diagnostics including native label lookup, callback and inline handlers, jumps, class activation, project properties and RTTI discovery.
 Option Explicit
 
 Private Type TPoint
@@ -22,6 +22,47 @@ End Enum
 
 Private emptyCapture As Collection
 Public LineMarker As Long
+
+#If Win64 Then
+'Run independently of the build guard. No discovered pointer is called.
+Public Function RuntimeRttiProbe() As String
+  On Error GoTo Failed
+  Dim rows As Collection, row As Variant, count As Long, details As String
+  Set rows = stdRuntime.protProbeRTTI()
+  For Each row In rows
+    If row(1) <> 0 Then count = count + 1
+    details = details & vbCrLf & row(0) & " " & Hex$(row(1))
+  Next
+  RuntimeRttiProbe = count & "/" & rows.Count & " candidates" & details
+  Exit Function
+Failed:
+  RuntimeRttiProbe = "FAIL " & Err.Number & ": " & Err.Description
+End Function
+
+'Compare every candidate with the known build only after discovery.
+Public Function RuntimeRttiTests() As String
+  On Error GoTo Failed
+  Dim rows As Collection, row As Variant, differences As String, independent As Collection
+  Set independent = stdRuntime.protProbeRTTI()
+  Set rows = stdRuntime.protProbeRTTI(True)
+  AssertEqual rows.Count, 61, "RTTI profile size"
+  For Each row In rows
+    AssertEqual independent(row(0))(2), 0, "profile disabled " & row(0)
+    AssertEqual independent(row(0))(1), row(1), "repeatable discovery " & row(0)
+    If row(1) = 0 Or row(1) <> row(2) Then
+      differences = differences & vbCrLf & row(0) & " found " & Hex$(row(1)) & " expected " & Hex$(row(2))
+    End If
+  Next
+  If Len(differences) Then
+    RuntimeRttiTests = "FAIL RTTI comparison" & differences
+  Else
+    RuntimeRttiTests = "PASS: " & rows.Count & " RTTI candidates match the verified profile"
+  End If
+  Exit Function
+Failed:
+  RuntimeRttiTests = "FAIL " & Err.Number & ": " & Err.Description
+End Function
+#End If
 
 Public Function RuntimeProbe() As String
   Dim a As Long: a = 1
