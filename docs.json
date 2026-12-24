@@ -14566,6 +14566,125 @@
     "implements": []
   },
   {
+    "ai": "AI:X",
+    "aiDate": "2026-12-24",
+    "aiDescription": "Codex implemented runtime inspection and string interpolation.",
+    "name": "stdRuntime",
+    "fileName": "stdRuntime.cls",
+    "description": "Inspect caller locals and interpolate strings. Automatic capture requires the verified Windows x64 VBE7 7.01.1158 build.",
+    "remarks": [],
+    "examples": [],
+    "devNotes": [],
+    "todos": [],
+    "requires": [],
+    "methods": [
+      {
+        "name": "GetVars",
+        "description": "Print and return local names, declared types, and formatted values.",
+        "remarks": [],
+        "examples": [],
+        "params": [
+          {
+            "name": "stackIndex",
+            "type": "Long",
+            "description": "0 selects the caller; 1 selects its caller.",
+            "optional": true,
+            "defaultValue": "0",
+            "paramArray": false,
+            "referenceType": "ByVal"
+          },
+          {
+            "name": "printValues",
+            "type": "Boolean",
+            "description": "Print rows to the Immediate window.",
+            "optional": true,
+            "defaultValue": "True",
+            "paramArray": false,
+            "referenceType": "ByVal"
+          }
+        ],
+        "returns": {
+          "type": "Collection",
+          "description": "Collection of arrays: Array(name, typeName, valueText)."
+        },
+        "deprecation": {
+          "status": false,
+          "message": ""
+        },
+        "isDefaultMember": false,
+        "devNotes": [],
+        "todos": [],
+        "isProtected": false,
+        "throws": [],
+        "requires": [],
+        "isStatic": false
+      },
+      {
+        "name": "FormatStr",
+        "description": "Substitute $name and {{name}} using the caller's local variables.",
+        "remarks": [
+          "Names are case insensitive. Values are inserted literally, without evaluating expressions."
+        ],
+        "examples": [
+          "Dim a As Long: a = 10\r\n Debug.Print stdRuntime.FormatStr(\"hello $a\") 'hello 10"
+        ],
+        "params": [
+          {
+            "name": "template",
+            "type": "String",
+            "description": "Text with placeholders and escapes \\$, \\{, \\\\, \\r and \\n.",
+            "optional": false,
+            "defaultValue": null,
+            "paramArray": false,
+            "referenceType": "ByVal"
+          },
+          {
+            "name": "vars",
+            "type": "Collection",
+            "description": "Optional keyed GetVars snapshot. By default capture the selected caller once.",
+            "optional": true,
+            "defaultValue": "Nothing",
+            "paramArray": false,
+            "referenceType": "ByVal"
+          },
+          {
+            "name": "stackIndex",
+            "type": "Long",
+            "description": "When vars is omitted, 0 selects the direct caller and 1 its caller (0 to 1022).",
+            "optional": true,
+            "defaultValue": "0",
+            "paramArray": false,
+            "referenceType": "ByVal"
+          }
+        ],
+        "returns": {
+          "type": "String",
+          "description": "Formatted text with the outer debugger quotes removed from strings."
+        },
+        "deprecation": {
+          "status": false,
+          "message": ""
+        },
+        "isDefaultMember": false,
+        "devNotes": [],
+        "todos": [],
+        "isProtected": false,
+        "throws": [
+          {
+            "errNumber": 5,
+            "errText": "Invalid stack index, unknown local name, empty placeholder or unclosed double brace."
+          }
+        ],
+        "requires": [],
+        "isStatic": false
+      }
+    ],
+    "properties": [],
+    "constructors": [],
+    "events": [],
+    "implements": []
+  },
+  {
     "ai": "AI:W",
     "aiDate": "2026-10-31",
     "aiDescription": "AI was used to add scoped worksheet unlocking (#166) to the existing guard and cleanup implementation.",
