@@ -161,6 +161,34 @@ in the engine's module line table. They matched the editor in the tested
 procedures. Hidden attributes in exported files, continuations and conditional
 compilation can make comparisons with text file lines misleading.
 
+## Finding the label for an error
+
+On Windows x64 VBE7 7.01.1164, `ErrorLabel` reads the label for the saved
+error site in an active handler. Use it before `Resume Next` to report each
+error separately.
+
+```vb
+Public Sub SimulateAnError()
+  On Error GoTo Failed
+InitialErrors:
+  Debug.Print 1 / 0
+  Debug.Print "A" / 1
+ExplicitErrors:
+  Err.Raise &H123
+  Exit Sub
+Failed:
+  Debug.Print stdRuntime.ErrorLabel
+  Resume Next
+End Sub
+```
+
+This prints `InitialErrors` twice, then `ExplicitErrors`. For an inline
+`Try`, read `CaughtLabel` after the block instead. Both properties return
+the nearest label in source order at or before the failing statement in
+the handling procedure. A jump can skip execution of that label. Inactive
+conditional compilation branches are ignored. Numeric labels are returned
+as text. The result is empty when no preceding label is available.
+
 ## Skipping a statement without a label
 
 ```vb
@@ -212,12 +240,14 @@ execution frame and unsupported layouts can crash Office.
 ```vb
 Sub ExampleTry()
   With stdRuntime.Try
+InitialErrors:
     Err.Raise 123, "Example", "Something failed"
     Debug.Print "Skipped"
   End With
   If stdRuntime.Catch Then
     Debug.Print stdRuntime.ErrorNumber, stdRuntime.ErrorSource
     Debug.Print stdRuntime.ErrorDescription, stdRuntime.CaughtLine
+    Debug.Print stdRuntime.CaughtLabel  ' InitialErrors
   End If
 End Sub
 ```
@@ -230,7 +260,10 @@ error. Ordinary nested object `With` blocks are rejected before entry because
 a jump to the outer cleanup could skip the inner object's release. A successful outer block clears the inner result. `CaughtLine` is the
 line in the handling procedure, including the call site for a propagated error.
 `CaughtModule` and `CaughtProcedure` identify that same handling frame. Both return empty strings after success, on callback outcomes, or when unavailable.
-`ErrorLine` returns zero again once the block has handled the error.
+`CaughtLabel` stores the label for that same site and clears on success.
+Callback outcomes have no label. Inline recovery consumes the saved error
+site, so `ErrorLine` returns zero, `ErrorLabel` returns an empty string and
+`Resume Next` cannot resume the block.
 
 **Inline Try and JumpToLine edit a live VBA execution frame.** Both are
 experimental and restricted to the verified Windows x64 VBE7 7.01.1164
@@ -433,6 +466,13 @@ exception site. A bounded walk of the procedure's opcode line descriptors
 maps these addresses to module line numbers. Reading these properties leaves
 the caller unchanged.
 
+On 7.01.1164, label lookup walks the procedure's line descriptors backwards
+from the fault. A standalone label can have zero executable bytes. Its
+original opcode record still contains a label opcode (`&HA3` for a name,
+`&HA8` for a number) and a 16-bit name handle. The same VBA name manager
+used for procedure names resolves that handle. Inline recovery copies the
+string while the frame is live.
+
 The two frame editing operations also check the caller's compiled statement
 and direct call instruction. `JumpToLine` walks whole statements up to the
 requested line and adjusts the saved return position for that call. Inline
@@ -501,7 +541,8 @@ evaluation, a check-only assignment, scalar and array results, Excel workbook
 and Range references, direct class creation, module enumeration, independent
 callback outcomes, and the saved fault line before and after Resume.
 
-On 7.01.1164 the suite also exercises nested inline handlers, restoration of
+On 7.01.1164 the suite also checks label lookup across `Resume Next`, inactive
+branches, numeric and same-line labels, nested inline handlers, restoration of
 `On Error GoTo` and `On Error Resume Next`, forward skips, conditional backward loops
 and rejected destinations. The separate `TestProjectWrites` check changes project settings
 and restores their original values. Run it only in a disposable project

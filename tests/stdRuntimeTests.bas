@@ -1,7 +1,7 @@
 Attribute VB_Name = "stdRuntimeTests"
 '@module
 '@aidate 2026-12-24
-'@aidesc Codex added tests for aggregate expansion, object lifetimes, execution mode, line execution, error diagnostics, callback and inline handlers, jumps, class activation and project properties.
+'@aidesc Codex added tests for aggregate expansion, object lifetimes, execution mode, line execution, error diagnostics including native label lookup, callback and inline handlers, jumps, class activation and project properties.
 Option Explicit
 
 Private Type TPoint
@@ -67,6 +67,7 @@ Public Function RuntimeTests() As String
   TestRuntimeErrors
   TestRuntimeTry
   If stdRuntime.EbGetVersion Like "7.1.1164.*" Then
+    TestErrorLabels
     TestInlineTry
     TestNestedWithRejected
     TestJumpToLine
@@ -153,11 +154,44 @@ Recovered:
   AssertEqual stdRuntime.ErrorLine, 0, "after resume"
 End Sub
 
+Private Sub TestErrorLabels()
+  Dim labels As String, number As Long, afterResume As String
+  With stdRuntime.Try
+    Err.Raise 11
+  End With
+  AssertEqual stdRuntime.CaughtLabel, "", "do not cross procedure boundary"
+  On Error GoTo Failed
+InitialErrors:
+  Debug.Print 1 / 0
+#If False Then
+InactiveSection:
+#End If
+  Debug.Print "A" / 1
+ExplicitErrors:
+  Err.Raise &H123, , "Explicit failure"
+  afterResume = stdRuntime.ErrorLabel
+  On Error GoTo 0
+  AssertEqual labels, "InitialErrors,InitialErrors,ExplicitErrors,", "native labels across Resume Next"
+  AssertEqual afterResume, "", "no label after Resume"
+  With stdRuntime.Try
+100 Err.Raise 11
+  End With
+  AssertEqual stdRuntime.CaughtLabel, "100", "numeric label"
+  Exit Sub
+Failed:
+  number = Err.Number
+  labels = labels & stdRuntime.ErrorLabel & ","
+  AssertEqual Err.Number, number, "label preserves error"
+  Resume Next
+End Sub
+
 Private Sub TestInlineTry()
   Dim marker As Long, inner As Long, task As New stdRuntimeTestHelper, site As Long
   On Error GoTo PreviousHandler
   With stdRuntime.Try
+EarlierSection:
     marker = 1
+InitialErrors:
     site = stdRuntime.CurrentLine + 1
     Err.Raise 123, "Inline", "first failure"
     marker = 2
@@ -169,20 +203,24 @@ Private Sub TestInlineTry()
   AssertEqual stdRuntime.ErrorDescription, "first failure", "inline description"
   AssertEqual stdRuntime.CaughtModule, "stdRuntimeTests", "CaughtModule stdRuntimeTests"
   AssertEqual stdRuntime.CaughtProcedure, "TestInlineTry", "CaughtProcedure TestInlineTry"
+  AssertEqual stdRuntime.CaughtLabel, "InitialErrors", "nearest inline label"
   AssertEqual stdRuntime.CaughtLine, site, "inline site"
   AssertEqual stdRuntime.ErrorLine, 0, "no active handler"
   AssertEqual marker, 1, "skipped remainder"
   task.ShouldFail = True
   With stdRuntime.Try
     With stdRuntime.Try
+PropagatedError:
       task.Run
       marker = 3
     End With
     inner = stdRuntime.ErrorNumber
-    Err.Raise 456
+    AssertEqual stdRuntime.CaughtLabel, "PropagatedError", "inner call site label"
+ExplicitErrors: Err.Raise 456
     marker = 4
   End With
   AssertEqual inner, 1234, "propagated call in inner block"
+  AssertEqual stdRuntime.CaughtLabel, "ExplicitErrors", "outer same-line label"
   AssertEqual stdRuntime.ErrorNumber, 456, "outer block"
   AssertEqual marker, 1, "nested skips"
   With stdRuntime.Try
@@ -192,6 +230,7 @@ Private Sub TestInlineTry()
   AssertEqual stdRuntime.Catch, False, "clear previous error"
   AssertEqual stdRuntime.CaughtModule, "", "CaughtModule reset"
   AssertEqual stdRuntime.CaughtProcedure, "", "CaughtProcedure reset"
+  AssertEqual stdRuntime.CaughtLabel, "", "clear previous label"
   AssertEqual stdRuntime.CaughtLine, 0, "clear previous site"
   Err.Raise 789
   Err.Raise 5, , "Expected previous handler"
@@ -342,6 +381,7 @@ Private Sub TestRuntimeTry()
   Dim task As New stdRuntimeTestHelper, failed As stdRuntime
   task.ShouldFail = True
   Set failed = stdRuntime.Try(task)
+  AssertEqual failed.CaughtLabel, "", "callback has no inline label"
   AssertEqual failed.Catch, True, "caught"
   AssertEqual failed.ErrorNumber, 1234, "captured number"
   AssertEqual failed.ErrorSource, "RuntimeTest", "captured source"
