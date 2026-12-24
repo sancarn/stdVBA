@@ -5,8 +5,8 @@ execution frames without using VBOM, reading source code, instrumenting callers,
 changing debugger mode, or downloading symbols at runtime.
 
 **This is a working, build-specific research prototype, not a portable VBA
-reflection API.** It currently accepts only the inspected Windows x64 VBE7
-binary described below. Other builds raise an error before internal calls.
+reflection API.** It currently accepts only the two Windows x64 VBE7
+binaries described below. Other builds raise an error before internal calls.
 
 ## Example
 
@@ -98,8 +98,57 @@ text directly. A lossless typed-value API is still future work.
   Unicode or embedded-NUL representation.
 - Type text has a 1,024-byte buffer; value text has a 4,096-byte buffer. Long
   strings can be truncated by the runtime formatter.
-- Arrays, objects, and UDTs are not expanded or copied. Aggregate values can have
-  empty display text. UDT support is not claimed.
+- By default, aggregate rows can have empty display text and contain no child
+  rows or object references.
+
+## Expanding locals
+
+Pass `expand:=True` to add child rows keyed by field and index paths. The
+original local rows remain in the same collection. Each row now has a fourth
+entry, a live object reference (including `Nothing`) or `Empty` for non-objects.
+
+```vb
+Private Type TPoint
+  X As Long
+End Type
+
+Sub InspectPoints()
+  Dim points(1 To 2) As TPoint, items As New Collection
+  Dim vars As Collection, captured As Collection
+  points(2).X = 17
+  items.Add "first"
+  Set vars = stdRuntime.GetVars(printValues:=False, expand:=True)
+  Debug.Print vars("points(2).X")(2)                 '17
+  Debug.Print stdRuntime.FormatStr("X={{points(2).X}}", vars)
+  Set captured = vars("items")(3)
+  Debug.Print captured Is items                     'True
+End Sub
+```
+
+- VBA UDTs expand recursively. Enum constants and external record types are
+  excluded from field traversal. Fixed, dynamic and Variant arrays use their
+  VBA bounds, with keys like `matrix(-1,3)`. Empty or unallocated arrays have
+  no children. Values are debugger text snapshots, including array elements.
+- Objects are leaves. Capture does not enumerate properties or call default
+  getters. References keep their targets alive and reflect subsequent changes.
+  Release old snapshots before recapturing if the caller holds them in locals,
+  since a new capture can retain the previous collection.
+- `FormatStr` accepts expanded keys inside double braces when supplied with
+  this collection. Automatic interpolation continues to use the default mode.
+- Expansion raises an error if the capture exceeds 10,000 rows including
+  parents or 16 levels below a local. No partial collection is returned.
+
+For example, Excel returns a two-dimensional Variant array for a multi-cell
+range. Its first index selects the row and its second selects the column.
+Use commas without spaces inside the key, just as for a higher-dimensional
+array such as `{{cube(-1,3,8)}}`.
+
+```vb
+Dim v As Variant, vars As Collection
+v = [A1:C3].Value
+Set vars = stdRuntime.GetVars(printValues:=False, expand:=True)
+Debug.Print stdRuntime.FormatStr("{{v(1,2)}}", vars)  'B1
+```
 
 ## Runtime profile and implementation
 
@@ -111,17 +160,17 @@ Validated on 25 October 2026 in Word 16.0 using the installed 64-bit VBA runtime
 - PE checksum: `0x44870C`.
 - PDB GUID: `3EAFF352-547D-4EC0-BEC7-08CC2C68D8AC`; age: `1`.
 
+The expanded suite passed on 24 December 2026 in Word and Excel 16.0 x64
+with VBE7 `7.01.1164` (PE timestamp `0x6AF606C1`, image size `0x455000`,
+checksum `0x45623A`, PDB `C25AF616-B388-4388-AB51-D3CC40051A1A`, age 1).
+Expansion offsets for 7.01.1158 were matched to its public symbols. The
+new expansion path has only been exercised live on 7.01.1164.
+
 The version string alone is insufficient. The class checks the PE signature,
 timestamp, image size, and checksum. These identify the profile; they are not
 a security or integrity guarantee. An Office update can make this prototype
 reject the new DLL. Do not remove the check or reuse its internal addresses for
 a different DLL.
-
-The installed Excel executable is x64 16.0.20610.20000, but Excel execution has
-**not** been validated: automated test imports continued to be rejected by its
-VBOM trust check, including in fresh processes. Temporary trust-setting changes
-were restored to `AccessVBOM=0`. Word supplied the successful live tests against
-the same installed runtime. The class itself never accesses VBOM.
 
 The implementation follows this path:
 
@@ -136,8 +185,12 @@ The implementation follows this path:
 4. Resolve names through `NAMMGR`, type information through `VALUETYPE`, and
    storage through `TYPE_DATA::AddressOfObjectMember`, using that frame's
    `LPFrame` as the storage base.
-5. Ask the runtime's value/type formatters for display text, clear temporary
-   `VALUETYPE` state, and free the returned handle array using `ProfMemFree`.
+5. Ask the runtime's value/type formatters for display text. During expansion,
+   follow the member definitions of VBA `REC_TYPEINFO` records and use the
+   array foundation type, bounds and stride for element rows. Acquire owned
+   object references with `VariantCopyInd`.
+6. Clear temporary `VALUETYPE` state, release type information and free the
+   returned handle array using `ProfMemFree`.
 
 Internal functions are called through `DispCallFunc` with explicit return and
 argument types. No executable thunk is needed for this first implementation.
@@ -155,18 +208,20 @@ validated. Use a disposable document for further investigation.
 Import `tests/stdRuntimeTestHelper.cls` and
 `tests/stdRuntimeTests.bas` alongside the class. Use **Break on Unhandled Errors**
 for the expected-error checks. Run `FormatStrTests` to test interpolation with
-supplied snapshots on any build. On the supported build, run `RuntimeTests` to
+supplied snapshots on any build. On a supported build, run `RuntimeTests` to
 also check live caller lookup at both stack depths. A successful result reports
 
 ```text
-PASS: example, scalars (10 captures), recursion, parameters, empty procedure, class caller, constants, interpolation
+PASS: example, scalars (10 captures), recursion, parameters, empty procedure, class caller, constants, interpolation, expansion
 ```
 
 The suite asserts the A1/A2 values, scalar formatting, ByVal/ByRef parameters,
 four recursive frame instances, static storage, empty procedures, class locals,
 constant values, and snapshots retained after their caller returns. It also
-exercises live objects, arrays, fixed strings, Date, Decimal, and Error Variants
-without claiming deep aggregate inspection.
+checks nested records, array fields, arrays of records and objects, ByRef
+multidimensional arrays, Variant arrays, object identity and lifetime, and
+recovery after exceeding the row limit. Scalar coverage includes fixed strings,
+Date, Decimal and Error Variants.
 
 `RuntimeProbe` returns a human-readable two-frame dump. `TestInvalidIndex` is a
 separate expected-error test: select **Break on Unhandled Errors** in the VBE
@@ -185,7 +240,7 @@ before running it.
 - [REA](https://rea.tools/) was reviewed as an investigation option; it was not
   installed or required for this prototype.
 
-Next work: lossless typed scalar/BSTR snapshots, Excel validation, broader frame
+Next work: lossless typed scalar/BSTR snapshots, broader frame
 coverage, and a version-independent resolver or additional verified profiles.
 Adding support for another build requires repeating native-call and structural
 validation; a matching function name alone does not validate the structure layout.
