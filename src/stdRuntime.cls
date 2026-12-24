@@ -10,7 +10,7 @@ Attribute VB_Exposed = False
 '@module
 '@ai AI:X
 '@aidate 2026-10-25
-'@aidesc Codex implemented runtime inspection, aggregate expansion, object capture, string interpolation, mode inspection, line execution, diagnostics, callback and inline error handling, forward and conditional backward jumps and project properties.
+'@aidesc Codex implemented runtime inspection, aggregate expansion, object capture, string interpolation, mode inspection, line execution, diagnostics including native label lookup, callback and inline error handling, forward and conditional backward jumps and project properties.
 '@description Inspect caller locals, interpolate strings, inspect errors, edit project properties, handle errors, skip statements, create classes and run VBA lines. Native calls require a verified Windows x64 VBE7 build (7.01.1158 or 7.01.1164).
 
 Option Explicit
@@ -40,6 +40,7 @@ Private Declare PtrSafe Function VariantCopyInd Lib "oleaut32" (ByRef target As 
 Private Declare PtrSafe Sub WriteSlot Lib "kernel32" Alias "RtlMoveMemory" (ByVal address As LongPtr, ByRef value As LongPtr, ByVal size As LongPtr)
 
 Private Type TLines
+  Source As LongPtr
   Table As LongPtr
   First As Long
   Count As Long
@@ -128,6 +129,7 @@ Private Type TThis
   CaughtModule As String
   CaughtProcedure As String
   CaughtLine As Long
+  CaughtLabel As String
   ErrorNumber As Long
   ErrorSource As String
   ErrorDescription As String
@@ -156,7 +158,7 @@ Private This As TThis
 ' End With
 ' If stdRuntime.Catch Then Debug.Print stdRuntime.ErrorDescription
 '@remark With a callback, only task.Run is guarded. Statements inside the With block run afterwards.
-'@remark Inline mode is experimental on Windows x64 VBE7 7.01.1164. Read Catch, CaughtModule, CaughtProcedure and CaughtLine on the receiver immediately after End With. Use only matching inline Try blocks for nested With statements. Do not branch out or replace the handler inside the block.
+'@remark Inline mode is experimental on Windows x64 VBE7 7.01.1164. Read Catch, CaughtModule, CaughtProcedure, CaughtLine and CaughtLabel on the receiver immediately after End With. Use only matching inline Try blocks for nested With statements. Do not branch out or replace the handler inside the block.
 Public Function Try(Optional ByVal task As Variant) As stdRuntime
   Dim outcome As New stdRuntime
   Set Try = outcome
@@ -183,7 +185,9 @@ End Function
 '@param site - Module line of the failed statement in an inline Try block.
 '@param moduleName - Module containing the inline handler.
 '@param procedureName - Procedure containing the inline handler.
-Friend Sub protSetError(ByVal number As Long, ByVal source As String, ByVal description As String, Optional ByVal site As Long = 0, Optional ByVal moduleName As String = "", Optional ByVal procedureName As String = "")
+'@param labelName - Nearest active label at or before the failure in the handling procedure.
+Friend Sub protSetError(ByVal number As Long, ByVal source As String, ByVal description As String, Optional ByVal site As Long = 0, Optional ByVal moduleName As String = "", Optional ByVal procedureName As String = "", Optional ByVal labelName As String = "")
+  This.CaughtLabel = labelName
   This.CaughtModule = moduleName
   This.CaughtProcedure = procedureName
   This.CaughtLine = site
@@ -214,6 +218,18 @@ End Property
 '@returns - One-based module line in the handling procedure, or zero if unavailable.
 Public Property Get CaughtLine() As Long
   CaughtLine = This.CaughtLine
+End Property
+
+'The nearest label at or before CaughtLine in the same handling procedure.
+'@returns - Label name or line number as text, without a colon. Empty on success, for callbacks or when no label is available.
+'@remark Uses source order, including a label on the failing line. Inline Try consumes the error. Use ErrorLabel in an On Error GoTo handler for Resume Next.
+'@example With stdRuntime.Try
+' InitialErrors:
+'   Err.Raise 11
+' End With
+' If stdRuntime.Catch Then Debug.Print stdRuntime.CaughtLabel
+Public Property Get CaughtLabel() As String
+  CaughtLabel = This.CaughtLabel
 End Property
 
 'The error number captured by Try.
@@ -479,7 +495,9 @@ Private Sub Class_Terminate()
     site = StatementLine(lines, fault)
     Dim title As String, procName As String
     If info <> 0 And typeData <> 0 And definition <> 0 Then FrameNames info, typeData, definition, title, procName
-    This.Owner.protSetError number, source, description, site, title, procName
+    Dim labelName As String
+    labelName = StatementLabel(lines, typeData, site)
+    This.Owner.protSetError number, source, description, site, title, procName, labelName
     Err.Clear
   Else
     This.Owner.protSetError 0, "", ""
@@ -501,6 +519,26 @@ Public Property Get ErrorLine() As Long
   If ReadPtr(frame + &H50) <> 0 Then ErrorLine = FrameLocation(frame, True)(3)
 #Else
   Err.Raise vbObjectError + 2100, "stdRuntime.ErrorLine", "This experimental build requires Windows 64-bit VBA7."
+#End If
+End Property
+
+'The nearest label at or before ErrorLine in the caller's handling procedure.
+'@returns - Label name or line number as text, or an empty string without a saved site or available label.
+'@remark Experimental on Windows x64 VBE7 7.01.1164. Read in an On Error GoTo handler before Resume.
+'@example Failed:
+' Debug.Print Err.Number, stdRuntime.ErrorLabel
+' Resume Next
+Public Property Get ErrorLabel() As String
+#If Win64 Then
+  EnsureRuntime "ErrorLabel"
+  If Not This.CanEditFrame Then Exit Property
+  Dim frame As LongPtr, fault As LongPtr
+  frame = CallerFrame()
+  fault = ReadPtr(frame + &H50)
+  If fault = 0 Then Exit Property
+  Dim lines As TLines, info As LongPtr, typeData As LongPtr, definition As LongPtr
+  ResolveLines frame, lines, info, typeData, definition
+  ErrorLabel = StatementLabel(lines, typeData, StatementLine(lines, fault))
 #End If
 End Property
 
@@ -1270,6 +1308,7 @@ Private Sub ResolveLines(ByVal frame As LongPtr, ByRef lines As TLines, ByRef in
   definition = Native(ProcVariableDefinition, 20, typeData, functionDef, 0&)
   lines.First = Native(ProcFirstLine, vbLong, src, functionDef)
   lines.Count = ReadLong(definition + &H44) And &HFFFF&
+  lines.Source = src
   lines.Table = ReadPtr(src + &H50)
   If lines.Table = 0 Or lines.First < 0 Or lines.Count = 0 Or lines.First + lines.Count > (ReadLong(src + &H80) And &HFFFF&) Then Fail "Invalid procedure line table."
   lines.CodeBase = lines.CodeEnd - ReadLong(lines.CodeEnd + 12)
@@ -1305,6 +1344,34 @@ Private Function StatementLine(ByRef lines As TLines, ByVal statement As LongPtr
     If statement < limit Then
       StatementLine = i + 1
       Exit Function
+    End If
+  Next
+End Function
+
+'VBE7 7.01.1164 BASIC_TYPESRC::IsLabelLine and OPCODE_MGR::GetLine.
+'The +4 length and +8 offset address the original opcode stream. The +6
+'length used by StatementLine counts executable bytes, often zero for labels.
+Private Function StatementLabel(ByRef lines As TLines, ByVal typeData As LongPtr, ByVal site As Long) As String
+  If site <= lines.First Or site > lines.First + lines.Count Then Exit Function
+  If lines.Source = 0 Or typeData = 0 Then Exit Function
+  Dim opcodes As LongPtr, row As LongPtr, i As Long, offset As Long, header As Long, nameId As Long
+  opcodes = ReadPtr(lines.Source + &H58)
+  If opcodes = 0 Then Exit Function
+  For i = site - 1 To lines.First Step -1
+    row = lines.Table + i * 12
+    If (ReadLong(row) And &H8000&) <> 0 Then 'Active conditional compilation branch
+      If (ReadLong(row + 4) And &HFFFF&) >= 4 Then
+        offset = ReadLong(row + 8)
+        If offset < 0 Then Exit Function
+        header = ReadLong(opcodes + offset)
+        Select Case header And &H3FF&
+          Case &HA3, &HA8 'Named label or numeric line label, followed by Hlnam
+            nameId = CLng((CLngLng(header) And &HFFFF0000^) \ &H10000)
+            If nameId < 2 Or nameId >= &HFFFE& Then Exit Function
+            StatementLabel = ReadAnsi(Native(ProcNameString, 20, ReadPtr(typeData + &H88), nameId))
+            Exit Function
+        End Select
+      End If
     End If
   Next
 End Function
