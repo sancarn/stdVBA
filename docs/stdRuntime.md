@@ -176,8 +176,35 @@ End Sub
 directly on its own line. The destination must have code at a statement
 boundary. Blank lines count toward the line number. The intervening code
 must use only recognized simple operations such as `Stop`, local Long
-assignments, integer addition or printing a string literal. A backward jump,
-a skipped branch or an unsupported instruction raises error 5.
+assignments, integer addition or subtraction and simple debug output.
+Skipping a branch or an unsupported instruction raises error 5.
+
+## Repeating statements without a label
+
+```vb
+Sub CountToFive()
+  Dim i As Long, loopStart As Long
+  loopStart = stdRuntime.CurrentLine + 1
+  i = i + 1
+  Debug.Print i
+  If i < 5 Then stdRuntime.JumpToLine loopStart
+End Sub
+```
+
+This prints 1 through 5. The target is the first statement to repeat.
+The condition runs after the body, so the body always runs at least once.
+A block `If` also works when the jump is its only statement.
+
+Use a local `Long` on the left and a local `Long` or integer literal on
+the right of a simple comparison. The compiled false branch must land
+immediately after the call. The same straight-line restrictions apply to the
+body as for a forward jump. An unconditional backward jump, an empty body
+or a jump across another branch raises error 5.
+
+**Make sure the condition becomes false.** The check recognizes the shape
+of the loop and cannot prove termination. Use a disposable document on the
+verified Windows x64 VBE7 7.01.1164 build. This technique edits the live
+execution frame and unsupported layouts can crash Office.
 
 ## Catching an inline error
 
@@ -456,7 +483,7 @@ supplied snapshots on any build. On a supported build, run `RuntimeTests` to
 also check live caller lookup at both stack depths. On 7.01.1164 the result includes
 
 ```text
-PASS: example, scalars (10 captures), recursion, parameters, empty procedure, class caller, constants, interpolation, expansion, mode, line execution, metadata, error lines, callbacks, inline Try, forward jumps
+PASS: example, scalars (10 captures), recursion, parameters, empty procedure, class caller, constants, interpolation, expansion, mode, line execution, metadata, error lines, callbacks, inline Try, forward and backward jumps
 ```
 
 The suite asserts the A1/A2 values, scalar formatting, ByVal/ByRef parameters,
@@ -473,8 +500,8 @@ and Range references, direct class creation, module enumeration, independent
 callback outcomes, and the saved fault line before and after Resume.
 
 On 7.01.1164 the suite also exercises nested inline handlers, restoration of
-`On Error GoTo` and `On Error Resume Next`, successful jumps and rejected
-destinations. The separate `TestProjectWrites` check changes project settings
+`On Error GoTo` and `On Error Resume Next`, forward skips, conditional backward loops
+and rejected destinations. The separate `TestProjectWrites` check changes project settings
 and restores their original values. Run it only in a disposable project
 because the project remains marked as modified.
 

@@ -14568,7 +14568,7 @@
   {
     "ai": "AI:X",
     "aiDate": "2026-10-25",
-    "aiDescription": "Codex implemented runtime inspection, aggregate expansion, object capture, string interpolation, mode inspection, line execution, diagnostics, callback and inline error handling, forward jumps and project properties.",
+    "aiDescription": "Codex implemented runtime inspection, aggregate expansion, object capture, string interpolation, mode inspection, line execution, diagnostics, callback and inline error handling, forward and conditional backward jumps and project properties.",
     "name": "stdRuntime",
     "fileName": "stdRuntime.cls",
     "description": "Inspect caller locals, interpolate strings, inspect errors, edit project properties, handle errors, skip statements, create classes and run VBA lines. Native calls require a verified Windows x64 VBE7 build (7.01.1158 or 7.01.1164).",
@@ -14618,12 +14618,14 @@
       },
       {
         "name": "JumpToLine",
-        "description": "Resume at a later line in the same procedure after a direct, standalone call.",
+        "description": "Resume at a different executable line in the same procedure after a direct call.",
         "remarks": [
-          "Experimental on Windows x64 VBE7 7.01.1164. Only simple straight-line statements can be skipped."
+          "Experimental on Windows x64 VBE7 7.01.1164. Only simple straight-line statements can be skipped or repeated.",
+          "Backward jumps require an immediately preceding If comparing a local Long to a Long or integer literal. Ensure the condition eventually becomes false."
         ],
         "examples": [
-          "stdRuntime.JumpToLine stdRuntime.CurrentLine + 2\r\n Stop\r\n Debug.Print \"Yay!\""
+          "stdRuntime.JumpToLine stdRuntime.CurrentLine + 2\r\n Stop\r\n Debug.Print \"Yay!\"",
+          "Dim i As Long, loopStart As Long\r\n loopStart = stdRuntime.CurrentLine + 1\r\n i = i + 1\r\n Debug.Print i\r\n If i < 5 Then stdRuntime.JumpToLine loopStart"
         ],
         "params": [
           {
