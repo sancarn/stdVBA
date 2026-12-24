@@ -1,5 +1,24 @@
 Attribute VB_Name = "stdRuntimeTests"
+'@module
+'@aidate 2026-12-24
+'@aidesc Codex added tests for aggregate expansion and object lifetimes.
 Option Explicit
+
+Private Type TPoint
+  X As Long
+  Caption As String
+End Type
+
+Private Type TSample
+  Point As TPoint
+  Fixed(1 To 2) As Long
+  Labels() As String
+  Items As Collection
+End Type
+
+Private Enum ESample
+  SampleValue = 1
+End Enum
 
 Private emptyCapture As Collection
 
@@ -32,6 +51,8 @@ Public Function RuntimeTests() As String
   TestFormatStrCaller "Ada"
   TestExample
   TestScalars
+  TestExpansion
+  TestExpansionLimit
   TestRecurse 3
   TestParameters 17, "argument"
   TestEmpty
@@ -39,7 +60,7 @@ Public Function RuntimeTests() As String
   Set emptyCapture = Nothing
   TestClass
   TestConstants
-  RuntimeTests = "PASS: example, scalars (10 captures), recursion, parameters, empty procedure, class caller, constants, interpolation"
+  RuntimeTests = "PASS: example, scalars (10 captures), recursion, parameters, empty procedure, class caller, constants, interpolation, expansion"
   Exit Function
 Failed:
   RuntimeTests = "FAIL " & Err.Number & ": " & Err.Description
@@ -188,6 +209,82 @@ Private Sub TestScalars()
   Next
   AssertEqual objectValue.Count, 0, "object lifetime"
   AssertEqual textValue, "say ""hi""", "string lifetime"
+End Sub
+
+Private Sub TestExpansion()
+  Dim sample As TSample, matrix(-1 To 1, 3 To 4) As Long, vars As Collection
+  sample.Point.X = 42
+  sample.Point.Caption = "hello"
+  sample.Fixed(2) = 85
+  ReDim sample.Labels(4 To 5)
+  sample.Labels(5) = "last"
+  Set sample.Items = New Collection
+  matrix(0, 4) = 123
+  Set vars = CaptureExpanded(sample, matrix, sample.Items)
+  sample.Point.X = 99
+  Erase matrix
+  AssertEqual vars("sample.Point.X")(2), "42", "nested field snapshot"
+  AssertEqual vars("sample.Fixed(2)")(2), "85", "inline array"
+  AssertEqual vars("sample.Labels(5)")(2), """last""", "dynamic array field"
+  AssertEqual vars("matrix(0,4)")(2), "123", "ByRef multidimensional array"
+  AssertEqual stdRuntime.FormatStr("{{sample.Point.Caption}} {{points(2).X}}", vars), "hello 17", "expanded keys"
+  AssertEqual vars("fixedNumbers(-2)")(2), "9", "fixed local array"
+  AssertEqual vars("nested(1)(0)")(2), "7", "nested Variant arrays"
+  AssertEqual IsEmpty(vars("matrix")(3)), True, "non-object slot"
+  AssertEqual IsEmpty(vars("unallocated")(3)), True, "unallocated array"
+  Dim obj As Object, key As Variant
+  For Each key In Array("sample.Items", "items", "boxed", "objects(1)", "generic")
+    Set obj = vars(key)(3)
+    AssertEqual obj Is sample.Items, True, "object identity " & key
+  Next
+  Set obj = vars("objects(2)")(3)
+  AssertEqual obj Is Nothing, True, "Nothing array element"
+  Set obj = vars("localObject")(3)
+  AssertEqual obj.Count, 1, "object retained after return"
+  Dim row As Variant
+  For Each row In vars
+    AssertEqual UBound(row), 3, "expanded row width"
+    AssertEqual row(0) = "choice.SampleValue", False, "enum is a leaf"
+  Next
+End Sub
+
+Private Function CaptureExpanded(ByRef sample As TSample, ByRef matrix() As Long, ByRef items As Collection) As Collection
+  Dim points(1 To 2) As TPoint, fixedNumbers(-2 To -1) As Long, unallocated() As Long
+  Dim nested As Variant, boxed As Variant, objects(1 To 2) As Collection, generic As Object
+  Dim localObject As New Collection, choice As ESample
+  localObject.Add 1
+  choice = SampleValue
+  points(2).X = 17
+  fixedNumbers(-2) = 9
+  nested = Array(Array(4), Array(7))
+  Set boxed = items
+  Set objects(1) = items
+  Set generic = items
+  TestParamArray nested, boxed
+  Set CaptureExpanded = stdRuntime.GetVars(0, False, True)
+End Function
+
+Private Sub TestParamArray(ParamArray args() As Variant)
+  Dim vars As Collection, captured As Object
+  Set vars = stdRuntime.GetVars(0, False, True)
+  AssertEqual vars("args(0)(1)(0)")(2), "7", "ParamArray nested array"
+  Set captured = vars("args(1)")(3)
+  AssertEqual captured Is args(1), True, "ParamArray object identity"
+End Sub
+
+Private Sub TestExpansionLimit()
+  Dim large() As Long, vars As Collection, errorNumber As Long
+  ReDim large(1 To 10001)
+  On Error Resume Next
+  Set vars = stdRuntime.GetVars(0, False, True)
+  errorNumber = Err.Number
+  On Error GoTo 0
+  AssertEqual errorNumber, vbObjectError + 2100, "bounded expansion"
+  Set vars = stdRuntime.GetVars(0, False)
+  AssertEqual UBound(vars("large")), 2, "default row width"
+  Erase large
+  Set vars = stdRuntime.GetVars(0, False, True)
+  AssertEqual vars("large")(1), "Long()", "capture after error"
 End Sub
 
 Private Sub TestRecurse(ByVal depth As Long)

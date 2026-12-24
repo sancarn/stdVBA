@@ -14568,10 +14568,10 @@
   {
     "ai": "AI:X",
     "aiDate": "2026-10-25",
-    "aiDescription": "Codex implemented runtime inspection and string interpolation.",
+    "aiDescription": "Codex implemented runtime inspection, aggregate expansion, object capture and string interpolation.",
     "name": "stdRuntime",
     "fileName": "stdRuntime.cls",
-    "description": "Inspect caller locals and interpolate strings. Automatic capture requires the verified Windows x64 VBE7 7.01.1158 build.",
+    "description": "Inspect caller locals and interpolate strings. Automatic capture requires a verified Windows x64 VBE7 build (7.01.1158 or 7.01.1164).",
     "remarks": [],
     "examples": [],
     "devNotes": [],
@@ -14581,8 +14581,12 @@
       {
         "name": "GetVars",
         "description": "Print and return local names, declared types, and formatted values.",
-        "remarks": [],
-        "examples": [],
+        "remarks": [
+          "Expansion stops with an error above 10000 rows or 16 levels. Objects are retained without enumerating their properties."
+        ],
+        "examples": [
+          "Dim vars As Collection\r\n Set vars = stdRuntime.GetVars(0, False, True)\r\n Debug.Print vars(\"points(1).X\")(2)"
+        ],
         "params": [
           {
             "name": "stackIndex",
@@ -14601,11 +14605,20 @@
             "defaultValue": "True",
             "paramArray": false,
             "referenceType": "ByVal"
+          },
+          {
+            "name": "expand",
+            "type": "Boolean",
+            "description": "Include VBA UDT fields, array elements and live object references. Default False.",
+            "optional": true,
+            "defaultValue": "False",
+            "paramArray": false,
+            "referenceType": "ByVal"
           }
         ],
         "returns": {
           "type": "Collection",
-          "description": "Collection of arrays: Array(name, typeName, valueText)."
+          "description": "Collection keyed by name. Rows are Array(name, typeName, valueText). With expand=True each row also has an object reference or Empty at index 3."
         },
         "deprecation": {
           "status": false,
