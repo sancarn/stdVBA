@@ -161,7 +161,7 @@ Private Sub TestScalars()
   Dim arrayValue(0 To 1) As Long: arrayValue(0) = 42
   Dim dynamicValue() As String
   Dim errorValue As Variant: errorValue = CVErr(2042)
-  Dim decimalValue As Variant: decimalValue = CDec("123.456")
+  Dim decimalValue As Variant: decimalValue = CDec(123456) / CDec(1000)
   Static staticValue As Long
   staticValue = 73
 #If Win64 Then

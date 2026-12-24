@@ -9,7 +9,7 @@ Attribute VB_PredeclaredId = True
 Attribute VB_Exposed = False
 '@module
 '@ai AI:X
-'@aidate 2026-12-24
+'@aidate 2026-10-25
 '@aidesc Codex implemented runtime inspection and string interpolation.
 '@description Inspect caller locals and interpolate strings. Automatic capture requires the verified Windows x64 VBE7 7.01.1158 build.
 
@@ -260,11 +260,13 @@ Private Function ReadLong(ByVal address As LongPtr) As Long
 End Function
 
 Private Function ReadAnsi(ByVal address As LongPtr) As String
-  Dim b As Byte, i As Long, n As LongPtr
-  For i = 0 To 1023
-    If ReadProcessMemory(GetCurrentProcess(), address + i, b, 1, n) = 0 Then Fail "Unreadable runtime name."
-    If b = 0 Then Exit Function
-    ReadAnsi = ReadAnsi & Chr$(b)
+  Dim buffer(0 To 1023) As Byte, i As Long, n As LongPtr
+  For i = 0 To UBound(buffer)
+    If ReadProcessMemory(GetCurrentProcess(), address + i, buffer(i), 1, n) = 0 Or n <> 1 Then Fail "Unreadable runtime name."
+    If buffer(i) = 0 Then
+      ReadAnsi = AnsiBuffer(buffer)
+      Exit Function
+    End If
   Next
   Fail "Unterminated runtime name."
 End Function
