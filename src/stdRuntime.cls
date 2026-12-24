@@ -125,6 +125,8 @@ Private Const ModuleFilter As Long = &HF3B& 'GEN_PROJECT::GetModule
 #End If
 
 Private Type TThis
+  CaughtModule As String
+  CaughtProcedure As String
   CaughtLine As Long
   ErrorNumber As Long
   ErrorSource As String
@@ -154,7 +156,7 @@ Private This As TThis
 ' End With
 ' If stdRuntime.Catch Then Debug.Print stdRuntime.ErrorDescription
 '@remark With a callback, only task.Run is guarded. Statements inside the With block run afterwards.
-'@remark Inline mode is experimental on Windows x64 VBE7 7.01.1164. Read Catch and CaughtLine on the receiver immediately after End With. Use only matching inline Try blocks for nested With statements. Do not branch out or replace the handler inside the block.
+'@remark Inline mode is experimental on Windows x64 VBE7 7.01.1164. Read Catch, CaughtModule, CaughtProcedure and CaughtLine on the receiver immediately after End With. Use only matching inline Try blocks for nested With statements. Do not branch out or replace the handler inside the block.
 Public Function Try(Optional ByVal task As Variant) As stdRuntime
   Dim outcome As New stdRuntime
   Set Try = outcome
@@ -179,7 +181,11 @@ End Function
 '@param source - Error origin.
 '@param description - Error message.
 '@param site - Module line of the failed statement in an inline Try block.
-Friend Sub protSetError(ByVal number As Long, ByVal source As String, ByVal description As String, Optional ByVal site As Long = 0)
+'@param moduleName - Module containing the inline handler.
+'@param procedureName - Procedure containing the inline handler.
+Friend Sub protSetError(ByVal number As Long, ByVal source As String, ByVal description As String, Optional ByVal site As Long = 0, Optional ByVal moduleName As String = "", Optional ByVal procedureName As String = "")
+  This.CaughtModule = moduleName
+  This.CaughtProcedure = procedureName
   This.CaughtLine = site
   This.ErrorNumber = number
   This.ErrorSource = source
@@ -190,6 +196,18 @@ End Sub
 '@returns - True on failure.
 Public Property Get Catch() As Boolean
   Catch = This.ErrorNumber <> 0
+End Property
+
+'The module containing the last failed inline Try on this instance.
+'@returns - The handling module name, or an empty string on success, for callbacks or when unavailable.
+Public Property Get CaughtModule() As String
+  CaughtModule = This.CaughtModule
+End Property
+
+'The procedure containing the last failed inline Try on this instance.
+'@returns - The handling procedure name, or an empty string on success, for callbacks or when unavailable.
+Public Property Get CaughtProcedure() As String
+  CaughtProcedure = This.CaughtProcedure
 End Property
 
 'The saved failure site of the last completed inline Try on this instance.
@@ -214,6 +232,28 @@ End Property
 '@returns - An empty string on success.
 Public Property Get ErrorDescription() As String
   ErrorDescription = This.ErrorDescription
+End Property
+
+'Identify the calling module.
+'@returns - The module name of the direct VBA caller.
+Public Property Get CurrentModule() As String
+#If Win64 Then
+  EnsureRuntime "CurrentModule"
+  CurrentModule = FrameLocation(CallerFrame(), False)(0)
+#Else
+  Err.Raise vbObjectError + 2100, "stdRuntime.CurrentModule", "This experimental build requires Windows 64-bit VBA7."
+#End If
+End Property
+
+'Identify the calling procedure.
+'@returns - The procedure name of the direct VBA caller.
+Public Property Get CurrentProcedure() As String
+#If Win64 Then
+  EnsureRuntime "CurrentProcedure"
+  CurrentProcedure = FrameLocation(CallerFrame(), False)(1)
+#Else
+  Err.Raise vbObjectError + 2100, "stdRuntime.CurrentProcedure", "This experimental build requires Windows 64-bit VBA7."
+#End If
 End Property
 
 'Locate the current statement in the calling procedure.
@@ -437,7 +477,9 @@ Private Sub Class_Terminate()
     On Error Resume Next 'A missing line mapping must not lose the original error.
     ResolveLines frame, lines, info, typeData, definition
     site = StatementLine(lines, fault)
-    This.Owner.protSetError number, source, description, site
+    Dim title As String, procName As String
+    If info <> 0 And typeData <> 0 And definition <> 0 Then FrameNames info, typeData, definition, title, procName
+    This.Owner.protSetError number, source, description, site, title, procName
     Err.Clear
   Else
     This.Owner.protSetError 0, "", ""
@@ -1233,6 +1275,12 @@ Private Sub ResolveLines(ByVal frame As LongPtr, ByRef lines As TLines, ByRef in
   lines.CodeBase = lines.CodeEnd - ReadLong(lines.CodeEnd + 12)
 End Sub
 
+Private Sub FrameNames(ByVal info As LongPtr, ByVal typeData As LongPtr, ByVal definition As LongPtr, ByRef title As String, ByRef procName As String)
+  If ReadPtr(info) <> This.Module + This.Offset(ProcBasicTypeVTable) Then Fail "Unexpected frame type."
+  CheckStatus Native(ProcTipGetModuleName, vbLong, info, VarPtr(title)), "TipGetModuleName"
+  procName = ReadAnsi(Native(ProcNameString, 20, ReadPtr(typeData + &H88), Native(ProcNameHandle, 20, definition)))
+End Sub
+
 Private Function FrameLocation(ByVal frame As LongPtr, ByVal errorOnly As Boolean) As Variant
   Dim lines As TLines, info As LongPtr, typeData As LongPtr, definition As LongPtr
   ResolveLines frame, lines, info, typeData, definition
@@ -1240,9 +1288,7 @@ Private Function FrameLocation(ByVal frame As LongPtr, ByVal errorOnly As Boolea
   'BasicExceptionHandler saves PtexIpBos in NtexExcCause until Resume.
   fault = StatementLine(lines, ReadPtr(frame + &H50))
   If Not errorOnly Then
-    If ReadPtr(info) <> This.Module + This.Offset(ProcBasicTypeVTable) Then Fail "Unexpected frame type."
-    CheckStatus Native(ProcTipGetModuleName, vbLong, info, VarPtr(title)), "TipGetModuleName"
-    procName = ReadAnsi(Native(ProcNameString, 20, ReadPtr(typeData + &H88), Native(ProcNameHandle, 20, definition)))
+    FrameNames info, typeData, definition, title, procName
     current = StatementLine(lines, ReadPtr(frame + &H88) - 2)
   End If
   FrameLocation = Array(title, procName, current, fault)

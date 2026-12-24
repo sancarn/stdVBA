@@ -171,6 +171,7 @@ Sub SkipStop()
 End Sub
 ```
 
+`CurrentModule` and `CurrentProcedure` return the direct caller's module and procedure names.
 `CurrentLine` uses the same one-based module lines as `GetCallStack`.
 `JumpToLine` accepts a forward destination in the same procedure. Call it
 directly on its own line. The destination must have code at a statement
@@ -228,6 +229,7 @@ that instance clears the previous result. Nested inline blocks using the same co
 error. Ordinary nested object `With` blocks are rejected before entry because
 a jump to the outer cleanup could skip the inner object's release. A successful outer block clears the inner result. `CaughtLine` is the
 line in the handling procedure, including the call site for a propagated error.
+`CaughtModule` and `CaughtProcedure` identify that same handling frame. Both return empty strings after success, on callback outcomes, or when unavailable.
 `ErrorLine` returns zero again once the block has handled the error.
 
 **Inline Try and JumpToLine edit a live VBA execution frame.** Both are
