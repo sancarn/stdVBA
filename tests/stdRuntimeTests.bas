@@ -1,7 +1,7 @@
 Attribute VB_Name = "stdRuntimeTests"
 '@module
 '@aidate 2026-12-24
-'@aidesc Codex added tests for aggregate expansion, object lifetimes, execution mode, line execution, error diagnostics including native label lookup, callback and inline handlers, jumps, class activation, project properties and RTTI discovery.
+'@aidesc Codex added tests for aggregate expansion, object lifetimes, execution mode, line execution, error diagnostics including native label lookup, callback and inline handlers, jumps, class activation, project properties and RTTI discovery and fallback.
 Option Explicit
 
 Private Type TPoint
@@ -62,6 +62,31 @@ Public Function RuntimeRttiTests() As String
 Failed:
   RuntimeRttiTests = "FAIL " & Err.Number & ": " & Err.Description
 End Function
+
+'Exercise a disposable copy with both built-in profile checks disabled.
+'@returns - PASS on successful fallback or FAIL with the failed assertion.
+Public Function RuntimeFallbackTests() As String
+  On Error GoTo Failed
+  AssertNoProfile
+  Dim result As String
+  result = RuntimeTests()
+  AssertNoProfile
+  RuntimeFallbackTests = result
+  Exit Function
+Failed:
+  RuntimeFallbackTests = "FAIL " & Err.Number & ": " & Err.Description
+End Function
+
+Private Sub AssertNoProfile()
+  Dim comparison As Collection, status As Long, message As String
+  On Error Resume Next
+  Set comparison = stdRuntime.protProbeRTTI(True)
+  status = Err.Number
+  message = Err.Description
+  On Error GoTo 0
+  AssertEqual status, vbObjectError + 2100, "RTTI cannot be its own reference profile"
+  AssertEqual message, "No built-in VBE7 profile for comparison.", "expected a profile miss"
+End Sub
 #End If
 
 Public Function RuntimeProbe() As String
@@ -107,15 +132,12 @@ Public Function RuntimeTests() As String
   TestRuntimeMetadata
   TestRuntimeErrors
   TestRuntimeTry
-  If stdRuntime.EbGetVersion Like "7.1.1164.*" Then
-    TestErrorLabels
-    TestInlineTry
-    TestNestedWithRejected
-    TestJumpToLine
-    TestBackwardJump
-  End If
-  RuntimeTests = "PASS: example, scalars (10 captures), recursion, parameters, empty procedure, class caller, constants, interpolation, expansion, mode, line execution, metadata, error lines, callbacks"
-  If stdRuntime.EbGetVersion Like "7.1.1164.*" Then RuntimeTests = RuntimeTests & ", inline Try, forward and backward jumps"
+  TestErrorLabels
+  TestInlineTry
+  TestNestedWithRejected
+  TestJumpToLine
+  TestBackwardJump
+  RuntimeTests = "PASS: example, scalars (10 captures), recursion, parameters, empty procedure, class caller, constants, interpolation, expansion, mode, line execution, metadata, error lines, callbacks, inline Try, forward and backward jumps"
   Exit Function
 Failed:
   RuntimeTests = "FAIL " & Err.Number & ": " & Err.Description

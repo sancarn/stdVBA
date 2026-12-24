@@ -14568,10 +14568,10 @@
   {
     "ai": "AI:X",
     "aiDate": "2026-10-25",
-    "aiDescription": "Codex implemented runtime inspection, aggregate expansion, object capture, string interpolation, mode inspection, line execution, diagnostics including native label lookup, callback and inline error handling, forward and conditional backward jumps, project properties and the read-only RTTI probe.",
+    "aiDescription": "Codex implemented runtime inspection, aggregate expansion, object capture, string interpolation, mode inspection, line execution, diagnostics including native label lookup, callback and inline error handling, forward and conditional backward jumps, project properties and RTTI discovery with automatic fallback.",
     "name": "stdRuntime",
     "fileName": "stdRuntime.cls",
-    "description": "Inspect caller locals, interpolate strings, inspect errors, edit project properties, handle errors, skip statements, create classes and run VBA lines. Native calls require a verified Windows x64 VBE7 build (7.01.1158 or 7.01.1164).",
+    "description": "Inspect caller locals, interpolate strings, inspect errors, edit project properties, handle errors, skip statements, create classes and run VBA lines. Windows x64 VBE7 uses verified profiles first, then experimental RTTI discovery on unknown builds.",
     "remarks": [],
     "examples": [],
     "devNotes": [],
@@ -14583,7 +14583,7 @@
         "description": "Run a callback with a local VBA error handler or guard an inline With block.",
         "remarks": [
           "With a callback, only task.Run is guarded. Statements inside the With block run afterwards.",
-          "Inline mode is experimental on Windows x64 VBE7 7.01.1164. Read Catch, CaughtModule, CaughtProcedure, CaughtLine and CaughtLabel on the receiver immediately after End With. Use only matching inline Try blocks for nested With statements. Do not branch out or replace the handler inside the block."
+          "Inline mode is experimental on Windows x64 VBE7. An incompatible frame layout can crash Office. Read Catch, CaughtModule, CaughtProcedure, CaughtLine and CaughtLabel on the receiver immediately after End With. Use only matching inline Try blocks for nested With statements. Do not branch out or replace the handler inside the block."
         ],
         "examples": [
           "With stdRuntime.Try(task)\r\n   If .Catch Then Debug.Print .ErrorNumber, .ErrorDescription\r\n End With",
@@ -14620,7 +14620,7 @@
         "name": "JumpToLine",
         "description": "Resume at a different executable line in the same procedure after a direct call.",
         "remarks": [
-          "Experimental on Windows x64 VBE7 7.01.1164. Only simple straight-line statements can be skipped or repeated.",
+          "Experimental on Windows x64 VBE7. An incompatible frame layout can crash Office. Only simple straight-line statements can be skipped or repeated.",
           "Backward jumps require an immediately preceding If comparing a local Long to a Long or integer literal. Ensure the condition eventually becomes false."
         ],
         "examples": [
@@ -14877,7 +14877,7 @@
         "name": "EbExecuteLine",
         "description": "Run a trusted statement or evaluate an expression in the project containing stdRuntime.",
         "remarks": [
-          "Executes VBA with the host's permissions. Never pass untrusted text. Requires a verified Windows x64 VBE7 build.",
+          "Executes VBA with the host's permissions. Never pass untrusted text. Requires a Windows x64 VBE7 profile or complete experimental RTTI discovery.",
           "An assignment takes precedence over a comparison. Use parentheses to force a comparison.",
           "Handle errors inside the called procedure or class initializer. Unhandled errors can display a VBE dialog.",
           "A nonzero native status raises vbObjectError + 2101 with the status in the description.",
@@ -15331,7 +15331,7 @@
         "access": "ReadOnly",
         "description": "The nearest label at or before ErrorLine in the caller's handling procedure.",
         "remarks": [
-          "Experimental on Windows x64 VBE7 7.01.1164. Read in an On Error GoTo handler before Resume."
+          "Experimental on Windows x64 VBE7. An incompatible frame layout can crash Office. Read in an On Error GoTo handler before Resume."
         ],
         "examples": [
           "Failed:\r\n Debug.Print Err.Number, stdRuntime.ErrorLabel\r\n Resume Next"
@@ -15776,7 +15776,7 @@
         "access": "ReadOnly",
         "description": "Read the current native VBA execution mode.",
         "remarks": [
-          "The values differ from VBIDE.vbext_VBAMode. Requires a verified Windows x64 VBE7 build."
+          "The values differ from VBIDE.vbext_VBAMode. Requires a Windows x64 VBE7 profile or complete experimental RTTI discovery."
         ],
         "examples": [
           "Debug.Print stdRuntime.EbMode"
