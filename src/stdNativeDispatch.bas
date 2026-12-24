@@ -6,18 +6,20 @@ Attribute VB_Name = "stdNativeDispatch"
 '@remark Experimental Windows x64 VBA7. Use an isolated Office instance. All projects sharing stdole see the name change.
 '@remark Use AsDispatch for an explicit view or Attach and Detach to opt one class instance into direct late binding.
 '@remark Run `Call stdNativeDispatch.Enable` in the Immediate window before compiling the classes.
-'@remark Import stdDirectExample.cls and stdDispatchExample.cls from tests/harnesses/stdNativeDispatch. Run these procedures in a standard module.
+'@remark Each example stands alone. Put the Test.bas procedures in a standard module and the class code in a new class module with the indicated name.
+'@remark You can also import the classes from tests/harnesses/stdNativeDispatch. Use stdDirectExample for direct assignment and stdDispatchExample for AsDispatch.
 '@remark stdDirectExample attaches in Class_Initialize and detaches in Class_Terminate. Release objects before editing or resetting VBA.
 '@remark Call stdNativeDispatch.Restore when all projects sharing the library have finished.
+'@remark When copying from this module's comments, remove one leading apostrophe per line inside the code fence.
 '@example ```vb
+''Test.bas
 'Public Sub DemoDirectProperty()
 '  Dim obj As Object
 '  Set obj = New stdDirectExample
 '  obj.Answer = 42
 '  Debug.Print obj.Answer                  '42
 'End Sub
-'```
-'@example ```vb
+'
 'Public Sub DemoObjectProperty()
 '  Dim instance As New stdDirectExample, obj As Object
 '  Set obj = instance
@@ -26,8 +28,146 @@ Attribute VB_Name = "stdNativeDispatch"
 '  Debug.Print obj.Children.Item(1)        'Ada
 '  Debug.Print instance.Count             '1 distinct property name
 'End Sub
+'
+''stdDirectExample.cls
+'Option Explicit
+'Implements IDispatch
+'
+'Private Declare PtrSafe Sub Move Lib "kernel32" Alias "RtlMoveMemory" (ByVal dest As LongPtr, ByVal source As LongPtr, ByVal size As LongPtr)
+'Private Declare PtrSafe Function lstrlenW Lib "kernel32" (ByVal text As LongPtr) As Long
+'Private Declare PtrSafe Function VariantCopyInd Lib "oleaut32" (ByRef dest As Variant, ByVal source As LongPtr) As Long
+'Private Declare PtrSafe Function VariantCopy Lib "oleaut32" (ByVal dest As LongPtr, ByRef value As Variant) As Long
+'Private Declare PtrSafe Sub VariantInit Lib "oleaut32" (ByVal dest As LongPtr)
+'
+'Private Const BadPointer As Long = &H80004003
+'Private Const BadCount As Long = &H8002000E
+'Private Const MissingMember As Long = &H80020003
+'Private Const UnknownName As Long = &H80020006
+'Private Const NoNamedArgs As Long = &H80020007
+'Private Type TParams
+'  Values As LongPtr
+'  Names As LongPtr
+'  Count As Long
+'  Named As Long
+'End Type
+'Private Type TMember
+'  Name As String
+'  Value As Variant
+'End Type
+'Private Type TThis
+'  Binding As TDispatchBinding
+'  Members() As TMember
+'  Count As Long
+'End Type
+'Private This As TThis
+'
+'Private Sub Class_Initialize()
+'  stdNativeDispatch.Attach Me, This.Binding
+'End Sub
+'
+'Private Sub Class_Terminate()
+'  stdNativeDispatch.Detach Me, This.Binding
+'End Sub
+'
+''Return the number of names resolved by this instance, including reads.
+'Public Property Get Count() As Long
+'  Count = This.Count
+'End Property
+'
+'Private Sub IDispatch_GetTypeInfoCount(ByVal pctinfo As LongLong)
+'  Dim status As Long
+'  If pctinfo = 0 Then
+'    status = BadPointer
+'    Call stdNativeDispatch.ReturnHResult(status)
+'    Exit Sub
+'  End If
+'  Dim count As Long
+'  Move pctinfo, VarPtr(count), 4
+'End Sub
+'
+'Private Sub IDispatch_GetTypeInfo(ByVal itinfo As Long, ByVal lcid As Long, ByVal pptinfo As LongLong)
+'  Dim status As Long, emptyPtr As LongPtr
+'  If pptinfo = 0 Then
+'    status = BadPointer
+'  Else
+'    Move pptinfo, VarPtr(emptyPtr), 8
+'    status = &H8002000B 'DISP_E_BADINDEX
+'  End If
+'  Call stdNativeDispatch.ReturnHResult(status)
+'  Exit Sub
+'End Sub
+'
+''Names are pointers to zero-terminated Unicode strings. DISPIDs stay stable for the instance.
+'Private Sub IDispatch_GetIDsOfNames(ByVal riid As LongLong, ByVal rgszNames As LongLong, ByVal cNames As Long, ByVal lcid As Long, ByVal rgdispid As LongLong)
+'  Dim status As Long
+'  status = CheckIID(riid)
+'  If status <> 0 Then GoTo ReturnError
+'  If rgszNames = 0 Or rgdispid = 0 Then status = BadPointer: GoTo ReturnError
+'  If cNames < 1 Then status = BadCount: GoTo ReturnError
+'  Dim id As Long, i As Long, p As LongPtr, member As String
+'  id = -1
+'  For i = 0 To cNames - 1
+'    Move rgdispid + CLngPtr(i) * 4, VarPtr(id), 4
+'  Next
+'  Move VarPtr(p), rgszNames, 8
+'  If p = 0 Then status = BadPointer: GoTo ReturnError
+'  member = String$(lstrlenW(p), vbNullChar)
+'  If LenB(member) Then Move StrPtr(member), p, LenB(member)
+'  member = LCase$(member)
+'  If cNames <> 1 Or Len(member) = 0 Then status = UnknownName: GoTo ReturnError
+'  For id = 1 To This.Count
+'    If This.Members(id).Name = member Then Exit For
+'  Next
+'  If id > This.Count Then
+'    ReDim Preserve This.Members(1 To id)
+'    This.Members(id).Name = member
+'    This.Count = id
+'  End If
+'  Move rgdispid, VarPtr(id), 4
+'  Exit Sub
+'ReturnError:
+'  Call stdNativeDispatch.ReturnHResult(status)
+'  Exit Sub
+'End Sub
+'
+'Private Sub IDispatch_Invoke(ByVal dispidMember As Long, ByVal riid As LongLong, ByVal lcid As Long, ByVal wFlags As Integer, ByVal pdispparams As LongLong, ByVal pvarResult As LongLong, ByVal pexcepinfo As LongLong, ByVal puArgErr As LongLong)
+'  Dim status As Long
+'  If pvarResult <> 0 Then VariantInit pvarResult
+'  status = CheckIID(riid)
+'  If status <> 0 Then GoTo ReturnError
+'  If pdispparams = 0 Then status = BadPointer: GoTo ReturnError
+'  Dim args As TParams, named As Long
+'  Move VarPtr(args), pdispparams, LenB(args)
+'  If args.Count > 0 And args.Values = 0 Then status = BadPointer: GoTo ReturnError
+'  If args.Named <> 0 Then
+'    If args.Named <> 1 Or args.Names = 0 Or (wFlags And (VbLet Or VbSet)) = 0 Then status = NoNamedArgs: GoTo ReturnError
+'    Move VarPtr(named), args.Names, 4
+'    If named <> -3 Then status = NoNamedArgs: GoTo ReturnError 'DISPID_PROPERTYPUT
+'  End If
+'  If dispidMember < 1 Or dispidMember > This.Count Then status = MissingMember: GoTo ReturnError
+'  If wFlags And (VbLet Or VbSet) Then
+'    If args.Count <> 1 Then status = BadCount: GoTo ReturnError
+'    status = VariantCopyInd(This.Members(dispidMember).Value, args.Values)
+'  Else
+'    If (wFlags And VbGet) = 0 Then status = MissingMember: GoTo ReturnError
+'    If args.Count <> 0 Then status = BadCount: GoTo ReturnError
+'    If pvarResult <> 0 Then status = VariantCopy(pvarResult, This.Members(dispidMember).Value)
+'  End If
+'  If status >= 0 Then Exit Sub
+'ReturnError:
+'  Call stdNativeDispatch.ReturnHResult(status)
+'  Exit Sub
+'End Sub
+'
+'Private Function CheckIID(ByVal p As LongPtr) As Long
+'  If p = 0 Then CheckIID = BadPointer: Exit Function
+'  Dim parts(0 To 1) As LongLong
+'  Move VarPtr(parts(0)), p, 16
+'  If (parts(0) Or parts(1)) <> 0 Then CheckIID = &H80020001
+'End Function
 '```
 '@example ```vb
+''Test.bas
 'Public Sub DemoExplicitDispatch()
 '  Dim instance As New stdDispatchExample, obj As Object
 '  Set obj = stdNativeDispatch.AsDispatch(instance)
@@ -36,8 +176,7 @@ Attribute VB_Name = "stdNativeDispatch"
 '  Debug.Print obj.Times5(3)               '19
 '  Debug.Print instance.Calls              '3 calls including the property write
 'End Sub
-'```
-'@example ```vb
+'
 'Public Sub DemoComputedMethod()
 '  Dim obj As Object, factor As Long
 '  Set obj = stdNativeDispatch.AsDispatch(New stdDispatchExample)
@@ -45,6 +184,158 @@ Attribute VB_Name = "stdNativeDispatch"
 '  Debug.Print CallByName(obj, "Times" & factor, VbMethod, 2)  '46
 '  Debug.Print obj.Subtract(10, 7)                             '3
 'End Sub
+'
+''stdDispatchExample.cls
+'Option Explicit
+'Implements IDispatch
+'
+'Private Declare PtrSafe Sub Move Lib "kernel32" Alias "RtlMoveMemory" (ByVal dest As LongPtr, ByVal source As LongPtr, ByVal size As LongPtr)
+'Private Declare PtrSafe Function lstrlenW Lib "kernel32" (ByVal text As LongPtr) As Long
+'Private Declare PtrSafe Function VariantCopyInd Lib "oleaut32" (ByRef dest As Variant, ByVal source As LongPtr) As Long
+'Private Declare PtrSafe Function VariantCopy Lib "oleaut32" (ByVal dest As LongPtr, ByRef value As Variant) As Long
+'Private Declare PtrSafe Sub VariantInit Lib "oleaut32" (ByVal dest As LongPtr)
+'
+'Private Const BadPointer As Long = &H80004003
+'Private Const BadCount As Long = &H8002000E
+'Private Const MissingMember As Long = &H80020003
+'Private Const UnknownName As Long = &H80020006
+'Private Const NoNamedArgs As Long = &H80020007
+'Private Const idOffset As Long = 1
+'Private Const idSubtract As Long = 2
+'Private Const idTimes As Long = 1000
+'
+'Private Type TParams
+'  Values As LongPtr
+'  Names As LongPtr
+'  Count As Long
+'  Named As Long
+'End Type
+'Private Type TThis
+'  Offset As Double
+'  Calls As Long
+'End Type
+'Private This As TThis
+'
+''Return the number of calls on the custom interface.
+'Public Property Get Calls() As Long
+'  Calls = This.Calls
+'End Property
+'
+'Private Sub IDispatch_GetTypeInfoCount(ByVal pctinfo As LongLong)
+'  Dim status As Long
+'  If pctinfo = 0 Then
+'    status = BadPointer
+'    Call stdNativeDispatch.ReturnHResult(status)
+'    Exit Sub
+'  End If
+'  Dim count As Long
+'  Move pctinfo, VarPtr(count), 4
+'End Sub
+'
+'Private Sub IDispatch_GetTypeInfo(ByVal itinfo As Long, ByVal lcid As Long, ByVal pptinfo As LongLong)
+'  Dim status As Long, emptyPtr As LongPtr
+'  If pptinfo = 0 Then
+'    status = BadPointer
+'  Else
+'    Move pptinfo, VarPtr(emptyPtr), 8
+'    status = &H8002000B 'DISP_E_BADINDEX
+'  End If
+'  Call stdNativeDispatch.ReturnHResult(status)
+'  Exit Sub
+'End Sub
+'
+''Names are pointers to zero-terminated Unicode strings. DISPIDs stay stable for the instance.
+'Private Sub IDispatch_GetIDsOfNames(ByVal riid As LongLong, ByVal rgszNames As LongLong, ByVal cNames As Long, ByVal lcid As Long, ByVal rgdispid As LongLong)
+'  Dim status As Long
+'  status = CheckIID(riid)
+'  If status <> 0 Then GoTo ReturnError
+'  If rgszNames = 0 Or rgdispid = 0 Then status = BadPointer: GoTo ReturnError
+'  If cNames < 1 Then status = BadCount: GoTo ReturnError
+'  Dim id As Long, i As Long, p As LongPtr, member As String
+'  id = -1
+'  For i = 0 To cNames - 1
+'    Move rgdispid + CLngPtr(i) * 4, VarPtr(id), 4
+'  Next
+'  Move VarPtr(p), rgszNames, 8
+'  If p = 0 Then status = BadPointer: GoTo ReturnError
+'  member = String$(lstrlenW(p), vbNullChar)
+'  If LenB(member) Then Move StrPtr(member), p, LenB(member)
+'  member = LCase$(member)
+'  Select Case member
+'    Case "offset": id = idOffset
+'    Case "subtract": id = idSubtract
+'    Case Else
+'      If member Like "times#" Or member Like "times##" Or member Like "times###" Then
+'        id = idTimes + CLng(Mid$(member, 6))
+'      End If
+'  End Select
+'  Move rgdispid, VarPtr(id), 4
+'  If id <> -1 And cNames = 1 Then Exit Sub
+'  status = UnknownName
+'ReturnError:
+'  Call stdNativeDispatch.ReturnHResult(status)
+'  Exit Sub
+'End Sub
+'
+'Private Sub IDispatch_Invoke(ByVal dispidMember As Long, ByVal riid As LongLong, ByVal lcid As Long, ByVal wFlags As Integer, ByVal pdispparams As LongLong, ByVal pvarResult As LongLong, ByVal pexcepinfo As LongLong, ByVal puArgErr As LongLong)
+'  Dim status As Long
+'  If pvarResult <> 0 Then VariantInit pvarResult
+'  status = CheckIID(riid)
+'  If status <> 0 Then GoTo ReturnError
+'  If pdispparams = 0 Then status = BadPointer: GoTo ReturnError
+'  Dim args As TParams, value As Variant, named As Long, hr As Long
+'  Move VarPtr(args), pdispparams, LenB(args)
+'  If args.Count > 0 And args.Values = 0 Then status = BadPointer: GoTo ReturnError
+'  If args.Named <> 0 Then
+'    If args.Named <> 1 Or args.Names = 0 Or (wFlags And VbLet) = 0 Then status = NoNamedArgs: GoTo ReturnError
+'    Move VarPtr(named), args.Names, 4
+'    If named <> -3 Then status = NoNamedArgs: GoTo ReturnError 'DISPID_PROPERTYPUT
+'  End If
+'  This.Calls = This.Calls + 1
+'  Select Case dispidMember
+'    Case idTimes To idTimes + 999
+'      If (wFlags And VbMethod) = 0 Then status = MissingMember: GoTo ReturnError
+'      If args.Count <> 1 Then status = BadCount: GoTo ReturnError
+'      value = Argument(args, 0) * (dispidMember - idTimes) + This.Offset
+'    Case idSubtract
+'      If (wFlags And VbMethod) = 0 Then status = MissingMember: GoTo ReturnError
+'      If args.Count <> 2 Then status = BadCount: GoTo ReturnError
+'      value = Argument(args, 0) - Argument(args, 1)
+'    Case idOffset
+'      If wFlags And VbLet Then
+'        If args.Count <> 1 Then status = BadCount: GoTo ReturnError
+'        This.Offset = Argument(args, 0)
+'        Exit Sub
+'      End If
+'      If (wFlags And VbGet) = 0 Then status = MissingMember: GoTo ReturnError
+'      If args.Count <> 0 Then status = BadCount: GoTo ReturnError
+'      value = This.Offset
+'    Case Else
+'      status = MissingMember: GoTo ReturnError
+'  End Select
+'  If pvarResult <> 0 Then
+'    hr = VariantCopy(pvarResult, value)
+'    If hr < 0 Then status = hr: GoTo ReturnError
+'  End If
+'  Exit Sub
+'ReturnError:
+'  Call stdNativeDispatch.ReturnHResult(status)
+'  Exit Sub
+'End Sub
+'
+'Private Function CheckIID(ByVal p As LongPtr) As Long
+'  If p = 0 Then CheckIID = BadPointer: Exit Function
+'  Dim parts(0 To 1) As LongLong
+'  Move VarPtr(parts(0)), p, 16
+'  If (parts(0) Or parts(1)) <> 0 Then CheckIID = &H80020001
+'End Function
+'
+''Automation passes arguments right to left, sometimes as VT_BYREF.
+'Private Function Argument(ByRef args As TParams, ByVal index As Long) As Variant
+'  Dim hr As Long
+'  hr = VariantCopyInd(Argument, args.Values + 24 * (args.Count - index - 1))
+'  If hr < 0 Then Err.Raise hr
+'End Function
 '```
 
 Option Explicit

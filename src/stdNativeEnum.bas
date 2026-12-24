@@ -6,17 +6,19 @@ Attribute VB_Name = "stdNativeEnum"
 '@remark Experimental Windows x64 VBE7 7.01.1164 only. Use a separate Office process. See docs/stdNativeEnum.md.
 '@remark All projects sharing this copy of stdole see the altered parameter metadata until Restore or process exit.
 '@remark Run `Call stdNativeEnum.Enable` in the Immediate window before compiling the class.
-'@remark Import tests/harnesses/stdNativeEnum/stdNativeSquares.cls to preserve NewEnum's hidden VB_UserMemId = -4. Run these procedures in a standard module.
+'@remark Import tests/harnesses/stdNativeEnum/stdNativeSquares.cls to preserve NewEnum's hidden VB_UserMemId = -4. Put the Test.bas procedures in a standard module.
 '@remark Call stdNativeEnum.Restore when all projects sharing the library have finished enumerating.
+'@remark To recreate the class below, save everything from VERSION 1.0 CLASS through the end of the example as stdNativeSquares.cls with CRLF line endings, then import it. The VBE hides Attribute lines.
+'@remark When copying from this module's comments, remove one leading apostrophe per line inside the code fence.
 '@example ```vb
+''Test.bas
 'Public Sub DemoSquares()
 '  Dim squares As New stdNativeSquares, item As Variant
 '  For Each item In squares
 '    Debug.Print item                      '1, 4, 9, 16
 '  Next
 'End Sub
-'```
-'@example ```vb
+'
 'Public Sub DemoNestedLoops()
 '  Dim squares As New stdNativeSquares, x As Variant, y As Variant
 '  Dim pairs As Long
@@ -27,8 +29,7 @@ Attribute VB_Name = "stdNativeEnum"
 '  Next
 '  Debug.Print pairs                       '6 pairs with x < y
 'End Sub
-'```
-'@example ```vb
+'
 'Public Sub DemoCloneCursor()
 '  Dim cursor As IEnumVARIANT, snapshot As IEnumVARIANT
 '  Dim item As Variant, fetched As Long
@@ -40,6 +41,80 @@ Attribute VB_Name = "stdNativeEnum"
 '  Debug.Print item                        '1 after Reset
 '  snapshot.Next 1, item, fetched
 '  Debug.Print item                        '9 at the saved position
+'End Sub
+'
+''stdNativeSquares.cls
+'VERSION 1.0 CLASS
+'BEGIN
+'  MultiUse = -1
+'END
+'Attribute VB_Name = "stdNativeSquares"
+'Attribute VB_PredeclaredId = False
+'Option Explicit
+'Implements IEnumVARIANT
+'
+'Private Declare PtrSafe Sub VariantInit Lib "oleaut32" (ByVal dest As LongPtr)
+'Private Declare PtrSafe Function VariantCopy Lib "oleaut32" (ByVal dest As LongPtr, ByRef source As Variant) As Long
+'Private Const ItemCount As Long = 4
+'Private Type TThis
+'  Position As Long
+'End Type
+'Private This As TThis
+'
+''Return a fresh, independent cursor for each For Each.
+'Public Property Get NewEnum() As IUnknown
+'Attribute NewEnum.VB_UserMemId = -4
+'  Set NewEnum = New stdNativeSquares
+'End Property
+'
+''Start a clone at the same position as the original.
+'Friend Sub protInit(ByVal position As Long)
+'  This.Position = position
+'End Sub
+'
+''The caller owns a buffer of celt consecutive VARIANTs. VBA For Each
+''requests one item and passes a null pceltFetched pointer.
+'Private Sub IEnumVARIANT_Next(ByVal celt As Long, ByRef rgvar As Variant, ByRef pceltFetched As Long)
+'  Dim status As Long
+'  Dim n As Long, item As Variant, dest As LongPtr, hr As Long
+'  If VarPtr(pceltFetched) <> 0 Then pceltFetched = 0
+'  If celt < 1 Then Err.Raise &H80070057
+'  If VarPtr(rgvar) = 0 Or (celt > 1 And VarPtr(pceltFetched) = 0) Then Err.Raise &H80004003
+'  Do While n < celt And This.Position < ItemCount
+'    item = (This.Position + 1) ^ 2
+'    dest = VarPtr(rgvar) + 24 * n
+'    VariantInit dest
+'    hr = VariantCopy(dest, item)
+'    If hr < 0 Then Err.Raise hr
+'    This.Position = This.Position + 1
+'    n = n + 1
+'  Loop
+'  If VarPtr(pceltFetched) <> 0 Then pceltFetched = n
+'  If n < celt Then
+'    Call stdNativeEnum.EndOfSequence(status)
+'    Exit Sub
+'  End If
+'End Sub
+'
+'Private Sub IEnumVARIANT_Skip(ByVal celt As Long)
+'  Dim status As Long
+'  If celt < 0 Then Err.Raise &H80070057
+'  If celt > ItemCount - This.Position Then
+'    This.Position = ItemCount
+'    Call stdNativeEnum.EndOfSequence(status)
+'    Exit Sub
+'  End If
+'  This.Position = This.Position + celt
+'End Sub
+'
+'Private Sub IEnumVARIANT_Reset()
+'  This.Position = 0
+'End Sub
+'
+'Private Sub IEnumVARIANT_Clone(ByRef ppenum As IEnumVARIANT)
+'  Dim other As New stdNativeSquares
+'  other.protInit This.Position
+'  Set ppenum = other
 'End Sub
 '```
 
