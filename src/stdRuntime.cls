@@ -10,7 +10,7 @@ Attribute VB_Exposed = False
 '@module
 '@ai AI:X
 '@aidate 2026-10-25
-'@aidesc Codex implemented runtime inspection, aggregate expansion, object capture, string interpolation, mode inspection, line execution, diagnostics, callback and inline error handling, forward jumps and project properties.
+'@aidesc Codex implemented runtime inspection, aggregate expansion, object capture, string interpolation, mode inspection, line execution, diagnostics, callback and inline error handling, forward and conditional backward jumps and project properties.
 '@description Inspect caller locals, interpolate strings, inspect errors, edit project properties, handle errors, skip statements, create classes and run VBA lines. Native calls require a verified Windows x64 VBE7 build (7.01.1158 or 7.01.1164).
 
 Option Explicit
@@ -227,12 +227,18 @@ Public Property Get CurrentLine() As Long
 #End If
 End Property
 
-'Resume at a later line in the same procedure after a direct, standalone call.
+'Resume at a different executable line in the same procedure after a direct call.
 '@param lineNumber - One-based module line at the start of an executable statement.
 '@example stdRuntime.JumpToLine stdRuntime.CurrentLine + 2
 ' Stop
 ' Debug.Print "Yay!"
-'@remark Experimental on Windows x64 VBE7 7.01.1164. Only simple straight-line statements can be skipped.
+'@example Dim i As Long, loopStart As Long
+' loopStart = stdRuntime.CurrentLine + 1
+' i = i + 1
+' Debug.Print i
+' If i < 5 Then stdRuntime.JumpToLine loopStart
+'@remark Experimental on Windows x64 VBE7 7.01.1164. Only simple straight-line statements can be skipped or repeated.
+'@remark Backward jumps require an immediately preceding If comparing a local Long to a Long or integer literal. Ensure the condition eventually becomes false.
 Public Sub JumpToLine(ByVal lineNumber As Long)
 #If Win64 Then
   EnsureRuntime "JumpToLine"
@@ -244,20 +250,36 @@ Public Sub JumpToLine(ByVal lineNumber As Long)
   For i = lines.First To lineNumber - 2
     destination = destination + LineSize(lines, i)
   Next
-  If destination < following Or LineSize(lines, lineNumber - 1) = 0 Then GoTo Invalid
+  If LineSize(lines, lineNumber - 1) = 0 Then GoTo Invalid
   If StatementEnd(destination, lines.CodeEnd) <= destination + 6 Then GoTo Invalid
-  Dim finish As LongPtr
-  Do While following < destination
-    finish = StatementEnd(following, lines.CodeEnd)
-    If finish = 0 Or finish > destination Then GoTo Invalid
-    If Not CanSkip(following + 6, finish) Then GoTo Invalid
-    following = finish
+
+  Dim cursor As LongPtr, limit As LongPtr, finish As LongPtr, backwards As Boolean
+  backwards = (destination < following)
+  If backwards Then
+    cursor = destination
+    limit = ReadPtr(frame + &H88) - 2 'Start of the current call
+    If cursor >= limit Then GoTo Invalid
+  Else
+    cursor = following
+    limit = destination
+  End If
+  Do While cursor < limit
+    finish = StatementEnd(cursor, lines.CodeEnd)
+    If finish = 0 Or finish > limit Then GoTo Invalid
+    If backwards And finish = limit Then
+      'Require a nonempty body and a conditional exit past this exact call.
+      If cursor = destination Then GoTo Invalid
+      If Not IsLoopTest(cursor, finish, following - lines.CodeBase) Then GoTo Invalid
+    ElseIf Not CanSkip(cursor + 6, finish) Then
+      GoTo Invalid
+    End If
+    cursor = finish
   Loop
   'VCallBasicHresult advances the saved instruction pointer by four on return.
   WriteSlot frame + &H60, destination - 4, 8
   Exit Sub
 Invalid:
-  Err.Raise 5, "stdRuntime.JumpToLine", "Expected a later executable line reachable across simple statements in the same procedure."
+  Err.Raise 5, "stdRuntime.JumpToLine", "Expected simple statements in the same procedure and a conditional If before a backward jump."
 #Else
   Err.Raise vbObjectError + 2100, "stdRuntime.JumpToLine", "This experimental build requires Windows 64-bit VBA7."
 #End If
@@ -295,13 +317,30 @@ Invalid:
   Err.Raise 5, "stdRuntime." & member, "Expected a direct standalone call in a running VBA procedure outside an active error handler."
 End Function
 
+'VBE7 emits separate Bos records for the condition and the call, even for
+'a single-line If. BranchF stores the false destination relative to CodeBase.
+Private Function IsLoopTest(ByVal bos As LongPtr, ByVal finish As LongPtr, ByVal exitOffset As LongPtr) As Boolean
+  If finish - bos <> 26 Then Exit Function
+  If (ReadLong(bos + 6) And &HFFFF&) <> &H292 Then Exit Function 'FLdI4
+  Select Case ReadLong(bos + 12) And &HFFFF&
+    Case &H292, &H5F0 'FLdI4, LitI4
+    Case Else: Exit Function
+  End Select
+  Select Case ReadLong(bos + 18) And &HFFFF&
+    Case &H3F, &H50, &H61, &H72, &H83, &H94 'Long =, <>, <=, >=, <, >
+    Case Else: Exit Function
+  End Select
+  If (ReadLong(bos + 20) And &HFFFF&) <> &H2C7 Then Exit Function 'BranchF
+  IsLoopTest = (ReadLong(bos + 22) = exitOffset)
+End Function
+
 'Accept only known fixed-size operations. Never jump across branches, loop
 'setup, handler changes, With temporaries or unknown instruction layouts.
 Private Function CanSkip(ByVal ip As LongPtr, ByVal finish As LongPtr) As Boolean
   If ip >= finish Then Exit Function
   Do While ip < finish
     Select Case ReadLong(ip) And &HFFFF&
-      Case &H265, &HC4, &H662 'Stop, AddI4, Debug2
+      Case &H265, &HC4, &HD0, &H662 'Stop, AddI4, SubI4, Debug2
         ip = ip + 2
       Case &H5F7 'LitStr indexes the string table with a word
         ip = ip + 4

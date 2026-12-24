@@ -70,9 +70,10 @@ Public Function RuntimeTests() As String
     TestInlineTry
     TestNestedWithRejected
     TestJumpToLine
+    TestBackwardJump
   End If
   RuntimeTests = "PASS: example, scalars (10 captures), recursion, parameters, empty procedure, class caller, constants, interpolation, expansion, mode, line execution, metadata, error lines, callbacks"
-  If stdRuntime.EbGetVersion Like "7.1.1164.*" Then RuntimeTests = RuntimeTests & ", inline Try, forward jumps"
+  If stdRuntime.EbGetVersion Like "7.1.1164.*" Then RuntimeTests = RuntimeTests & ", inline Try, forward and backward jumps"
   Exit Function
 Failed:
   RuntimeTests = "FAIL " & Err.Number & ": " & Err.Description
@@ -227,6 +228,36 @@ Rejected:
   AssertEqual entered, False, "reject before entering Try"
 End Sub
 
+Private Sub TestBackwardJump()
+  Dim i As Long, loopStart As Long, total As Long, limit As Long, status As Long
+  limit = 5
+  loopStart = stdRuntime.CurrentLine + 1
+  i = i + 1
+  total = total + i
+  If i < limit Then stdRuntime.JumpToLine loopStart
+  AssertEqual i, 5, "loop exit"
+  AssertEqual total, 15, "replayed both statements"
+  AssertEqual stdRuntime.CurrentLine, loopStart + 5, "resumed after conditional jump"
+
+  i = i - 1
+  If i > 0 Then
+    stdRuntime.JumpToLine stdRuntime.CurrentLine - 2
+  End If
+  AssertEqual i, 0, "countdown with relative target"
+
+  'The false branch must land immediately after the jump.
+  On Error Resume Next
+  loopStart = stdRuntime.CurrentLine + 1
+  i = i + 1
+  If i < 3 Then
+    stdRuntime.JumpToLine loopStart
+    status = Err.Number
+  End If
+  On Error GoTo 0
+  AssertEqual status, 5, "reject extra statements in Then branch"
+  AssertEqual i, 1, "rejected jump did not replay body"
+End Sub
+
 Private Sub TestJumpToLine()
   Dim marker As Long, site As Long, status As Long
   site = stdRuntime.CurrentLine
@@ -242,7 +273,7 @@ Private Sub TestJumpToLine()
   stdRuntime.JumpToLine site
   status = Err.Number
   On Error GoTo 0
-  AssertEqual status, 5, "reject backward jump"
+  AssertEqual status, 5, "reject unconditional backward jump"
   On Error Resume Next
   stdRuntime.JumpToLine 2147483647
   status = Err.Number
