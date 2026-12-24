@@ -14583,7 +14583,7 @@
         "description": "Run a callback with a local VBA error handler or guard an inline With block.",
         "remarks": [
           "With a callback, only task.Run is guarded. Statements inside the With block run afterwards.",
-          "Inline mode is experimental on Windows x64 VBE7 7.01.1164. Read Catch and CaughtLine on the receiver immediately after End With. Use only matching inline Try blocks for nested With statements. Do not branch out or replace the handler inside the block."
+          "Inline mode is experimental on Windows x64 VBE7 7.01.1164. Read Catch, CaughtModule, CaughtProcedure and CaughtLine on the receiver immediately after End With. Use only matching inline Try blocks for nested With statements. Do not branch out or replace the handler inside the block."
         ],
         "examples": [
           "With stdRuntime.Try(task)\r\n   If .Catch Then Debug.Print .ErrorNumber, .ErrorDescription\r\n End With",
@@ -15066,6 +15066,52 @@
         "isStatic": false
       },
       {
+        "name": "CaughtModule",
+        "access": "ReadOnly",
+        "description": "The module containing the last failed inline Try on this instance.",
+        "remarks": [],
+        "examples": [],
+        "params": [],
+        "returns": {
+          "type": "String",
+          "description": "The handling module name, or an empty string on success, for callbacks or when unavailable."
+        },
+        "deprecation": {
+          "status": false,
+          "message": ""
+        },
+        "isDefaultMember": false,
+        "devNotes": [],
+        "todos": [],
+        "isProtected": false,
+        "throws": [],
+        "requires": [],
+        "isStatic": false
+      },
+      {
+        "name": "CaughtProcedure",
+        "access": "ReadOnly",
+        "description": "The procedure containing the last failed inline Try on this instance.",
+        "remarks": [],
+        "examples": [],
+        "params": [],
+        "returns": {
+          "type": "String",
+          "description": "The handling procedure name, or an empty string on success, for callbacks or when unavailable."
+        },
+        "deprecation": {
+          "status": false,
+          "message": ""
+        },
+        "isDefaultMember": false,
+        "devNotes": [],
+        "todos": [],
+        "isProtected": false,
+        "throws": [],
+        "requires": [],
+        "isStatic": false
+      },
+      {
         "name": "CaughtLine",
         "access": "ReadOnly",
         "description": "The saved failure site of the last completed inline Try on this instance.",
@@ -15144,6 +15190,52 @@
         "returns": {
           "type": "String",
           "description": "An empty string on success."
+        },
+        "deprecation": {
+          "status": false,
+          "message": ""
+        },
+        "isDefaultMember": false,
+        "devNotes": [],
+        "todos": [],
+        "isProtected": false,
+        "throws": [],
+        "requires": [],
+        "isStatic": false
+      },
+      {
+        "name": "CurrentModule",
+        "access": "ReadOnly",
+        "description": "Identify the calling module.",
+        "remarks": [],
+        "examples": [],
+        "params": [],
+        "returns": {
+          "type": "String",
+          "description": "The module name of the direct VBA caller."
+        },
+        "deprecation": {
+          "status": false,
+          "message": ""
+        },
+        "isDefaultMember": false,
+        "devNotes": [],
+        "todos": [],
+        "isProtected": false,
+        "throws": [],
+        "requires": [],
+        "isStatic": false
+      },
+      {
+        "name": "CurrentProcedure",
+        "access": "ReadOnly",
+        "description": "Identify the calling procedure.",
+        "remarks": [],
+        "examples": [],
+        "params": [],
+        "returns": {
+          "type": "String",
+          "description": "The procedure name of the direct VBA caller."
         },
         "deprecation": {
           "status": false,

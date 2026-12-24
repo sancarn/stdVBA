@@ -126,6 +126,8 @@ End Sub
 
 Private Sub TestRuntimeErrors()
   Dim stack As Collection, helper As New stdRuntimeTestHelper, current As Long, fault As Long
+  AssertEqual stdRuntime.CurrentModule, "stdRuntimeTests", "CurrentModule stdRuntimeTests"
+  AssertEqual stdRuntime.CurrentProcedure, "TestRuntimeErrors", "CurrentProcedure TestRuntimeErrors"
   Set stack = helper.CaptureStack()
   AssertEqual stack(1)(0), "stdRuntimeTestHelper", "class module in stack"
   AssertEqual stack(1)(1), "CaptureStack", "class procedure in stack"
@@ -165,6 +167,8 @@ Private Sub TestInlineTry()
   AssertEqual stdRuntime.ErrorNumber, 123, "inline number"
   AssertEqual stdRuntime.ErrorSource, "Inline", "inline source"
   AssertEqual stdRuntime.ErrorDescription, "first failure", "inline description"
+  AssertEqual stdRuntime.CaughtModule, "stdRuntimeTests", "CaughtModule stdRuntimeTests"
+  AssertEqual stdRuntime.CaughtProcedure, "TestInlineTry", "CaughtProcedure TestInlineTry"
   AssertEqual stdRuntime.CaughtLine, site, "inline site"
   AssertEqual stdRuntime.ErrorLine, 0, "no active handler"
   AssertEqual marker, 1, "skipped remainder"
@@ -186,6 +190,8 @@ Private Sub TestInlineTry()
   End With
   AssertEqual marker, 5, "normal completion"
   AssertEqual stdRuntime.Catch, False, "clear previous error"
+  AssertEqual stdRuntime.CaughtModule, "", "CaughtModule reset"
+  AssertEqual stdRuntime.CaughtProcedure, "", "CaughtProcedure reset"
   AssertEqual stdRuntime.CaughtLine, 0, "clear previous site"
   Err.Raise 789
   Err.Raise 5, , "Expected previous handler"
