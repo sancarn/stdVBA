@@ -11360,6 +11360,328 @@
     "implements": []
   },
   {
+    "aiDate": "2026-12-24",
+    "aiDescription": "Codex adapted stdNativeEnum's metadata technique for a native secondary dispatch interface and reversible name binding, then added per-instance dispatch routing.",
+    "name": "stdNativeDispatch",
+    "fileName": "stdNativeDispatch.bas",
+    "description": "Compile Implements IDispatch against a private, ABI-compatible interface in the loaded stdole library.",
+    "remarks": [
+      "Experimental Windows x64 VBA7. Use an isolated Office instance. All projects sharing stdole see the name change.",
+      "Use AsDispatch for an explicit view or Attach and Detach to opt one class instance into direct late binding.",
+      "Run `Call stdNativeDispatch.Enable` in the Immediate window before compiling the classes.",
+      "Import stdDirectExample.cls and stdDispatchExample.cls from tests/harnesses/stdNativeDispatch. Run these procedures in a standard module.",
+      "stdDirectExample attaches in Class_Initialize and detaches in Class_Terminate. Release objects before editing or resetting VBA.",
+      "Call stdNativeDispatch.Restore when all projects sharing the library have finished."
+    ],
+    "examples": [
+      "```vb\r\nPublic Sub DemoDirectProperty()\r\n  Dim obj As Object\r\n  Set obj = New stdDirectExample\r\n  obj.Answer = 42\r\n  Debug.Print obj.Answer                  '42\r\nEnd Sub\r\n```",
+      "```vb\r\nPublic Sub DemoObjectProperty()\r\n  Dim instance As New stdDirectExample, obj As Object\r\n  Set obj = instance\r\n  Set obj.Children = New Collection\r\n  obj.Children.Add \"Ada\"\r\n  Debug.Print obj.Children.Item(1)        'Ada\r\n  Debug.Print instance.Count             '1 distinct property name\r\nEnd Sub\r\n```",
+      "```vb\r\nPublic Sub DemoExplicitDispatch()\r\n  Dim instance As New stdDispatchExample, obj As Object\r\n  Set obj = stdNativeDispatch.AsDispatch(instance)\r\n  Debug.Print obj.Times7(6)               '42\r\n  obj.Offset = 4\r\n  Debug.Print obj.Times5(3)               '19\r\n  Debug.Print instance.Calls              '3 calls including the property write\r\nEnd Sub\r\n```",
+      "```vb\r\nPublic Sub DemoComputedMethod()\r\n  Dim obj As Object, factor As Long\r\n  Set obj = stdNativeDispatch.AsDispatch(New stdDispatchExample)\r\n  factor = 23\r\n  Debug.Print CallByName(obj, \"Times\" & factor, VbMethod, 2)  '46\r\n  Debug.Print obj.Subtract(10, 7)                             '3\r\nEnd Sub\r\n```"
+    ],
+    "devNotes": [],
+    "todos": [],
+    "requires": [],
+    "methods": [
+      {
+        "name": "Enable",
+        "description": "Bind the name IDispatch to the compatible interface before compiling the implementing class.",
+        "remarks": [
+          "The original type remains available by IID. No files or registry entries are written."
+        ],
+        "examples": [
+          "Call stdNativeDispatch.Enable"
+        ],
+        "params": [],
+        "returns": null,
+        "deprecation": {
+          "status": false,
+          "message": ""
+        },
+        "isDefaultMember": false,
+        "devNotes": [],
+        "todos": [],
+        "isProtected": false,
+        "throws": [],
+        "requires": [],
+        "isStatic": false
+      },
+      {
+        "name": "Restore",
+        "description": "Give the standard interface its name back. The private type stays in memory under a separate name.",
+        "remarks": [
+          "Restore affects subsequent compilation. Other projects using this copy of stdole share the change."
+        ],
+        "examples": [],
+        "params": [],
+        "returns": null,
+        "deprecation": {
+          "status": false,
+          "message": ""
+        },
+        "isDefaultMember": false,
+        "devNotes": [],
+        "todos": [],
+        "isProtected": false,
+        "throws": [],
+        "requires": [],
+        "isStatic": false
+      },
+      {
+        "name": "AsDispatch",
+        "description": "Select the interface VBA generated for the four IDispatch_ methods on this instance.",
+        "remarks": [],
+        "examples": [
+          "Set custom = stdNativeDispatch.AsDispatch(instance)"
+        ],
+        "params": [
+          {
+            "name": "instance",
+            "type": "Object",
+            "description": "A class compiled with Implements IDispatch after Enable.",
+            "optional": false,
+            "defaultValue": null,
+            "paramArray": false,
+            "referenceType": "ByVal"
+          }
+        ],
+        "returns": {
+          "type": "Object",
+          "description": "A late-bound view of the same instance with one owned reference."
+        },
+        "deprecation": {
+          "status": false,
+          "message": ""
+        },
+        "isDefaultMember": false,
+        "devNotes": [],
+        "todos": [],
+        "isProtected": false,
+        "throws": [],
+        "requires": [],
+        "isStatic": false
+      },
+      {
+        "name": "Attach",
+        "description": "Route the primary IDispatch of one private VBA class instance to its compiled IDispatch_ methods.",
+        "remarks": [
+          "Experimental Windows x64 VBE7 7.01.1164 only. This also affects existing Object references to the same instance."
+        ],
+        "examples": [
+          "Call stdNativeDispatch.Attach(Me, This.Binding)"
+        ],
+        "params": [
+          {
+            "name": "instance",
+            "type": "Object",
+            "description": "Pass Me from Class_Initialize after compiling with Enable.",
+            "optional": false,
+            "defaultValue": null,
+            "paramArray": false,
+            "referenceType": "ByVal"
+          },
+          {
+            "name": "binding",
+            "type": "TDispatchBinding",
+            "description": "A dedicated private TDispatchBinding field on this instance. Keep it alive and unchanged until Detach.",
+            "optional": false,
+            "defaultValue": null,
+            "paramArray": false,
+            "referenceType": "ByRef"
+          }
+        ],
+        "returns": null,
+        "deprecation": {
+          "status": false,
+          "message": ""
+        },
+        "isDefaultMember": false,
+        "devNotes": [],
+        "todos": [],
+        "isProtected": false,
+        "throws": [],
+        "requires": [],
+        "isStatic": false
+      },
+      {
+        "name": "Detach",
+        "description": "Restore the original primary interface before the instance releases its private table.",
+        "remarks": [],
+        "examples": [
+          "Call stdNativeDispatch.Detach(Me, This.Binding)"
+        ],
+        "params": [
+          {
+            "name": "instance",
+            "type": "Object",
+            "description": "Pass Me from Class_Terminate.",
+            "optional": false,
+            "defaultValue": null,
+            "paramArray": false,
+            "referenceType": "ByVal"
+          },
+          {
+            "name": "binding",
+            "type": "TDispatchBinding",
+            "description": "The same private field used by Attach. An unattached field is harmless.",
+            "optional": false,
+            "defaultValue": null,
+            "paramArray": false,
+            "referenceType": "ByRef"
+          }
+        ],
+        "returns": null,
+        "deprecation": {
+          "status": false,
+          "message": ""
+        },
+        "isDefaultMember": false,
+        "devNotes": [],
+        "todos": [],
+        "isProtected": false,
+        "throws": [],
+        "requires": [],
+        "isStatic": false
+      },
+      {
+        "name": "ReturnHResult",
+        "description": "Return an exact HRESULT from the calling interface Sub on the verified x64 VBE7 7.01.1164 build.",
+        "remarks": [
+          "Call directly from the implementing Sub on its own line immediately before Exit Sub."
+        ],
+        "examples": [
+          "Call stdNativeDispatch.ReturnHResult(status)"
+        ],
+        "params": [
+          {
+            "name": "status",
+            "type": "Long",
+            "description": "The HRESULT, stored in the first local variable declared Dim status As Long.",
+            "optional": false,
+            "defaultValue": null,
+            "paramArray": false,
+            "referenceType": "ByRef"
+          }
+        ],
+        "returns": null,
+        "deprecation": {
+          "status": false,
+          "message": ""
+        },
+        "isDefaultMember": false,
+        "devNotes": [],
+        "todos": [],
+        "isProtected": false,
+        "throws": [],
+        "requires": [],
+        "isStatic": false
+      }
+    ],
+    "properties": []
+  },
+  {
+    "aiDate": "2026-12-24",
+    "aiDescription": "Codex implemented process-local type information edits and the VBE7 S_FALSE return helper.",
+    "name": "stdNativeEnum",
+    "fileName": "stdNativeEnum.bas",
+    "description": "Enable Implements IEnumVARIANT against the built-in stdole reference in the current Office process.",
+    "remarks": [
+      "Experimental Windows x64 VBE7 7.01.1164 only. Use a separate Office process. See docs/stdNativeEnum.md.",
+      "All projects sharing this copy of stdole see the altered parameter metadata until Restore or process exit.",
+      "Run `Call stdNativeEnum.Enable` in the Immediate window before compiling the class.",
+      "Import tests/harnesses/stdNativeEnum/stdNativeSquares.cls to preserve NewEnum's hidden VB_UserMemId = -4. Run these procedures in a standard module.",
+      "Call stdNativeEnum.Restore when all projects sharing the library have finished enumerating."
+    ],
+    "examples": [
+      "```vb\r\nPublic Sub DemoSquares()\r\n  Dim squares As New stdNativeSquares, item As Variant\r\n  For Each item In squares\r\n    Debug.Print item                      '1, 4, 9, 16\r\n  Next\r\nEnd Sub\r\n```",
+      "```vb\r\nPublic Sub DemoNestedLoops()\r\n  Dim squares As New stdNativeSquares, x As Variant, y As Variant\r\n  Dim pairs As Long\r\n  For Each x In squares\r\n    For Each y In squares\r\n      If x < y Then pairs = pairs + 1\r\n    Next\r\n  Next\r\n  Debug.Print pairs                       '6 pairs with x < y\r\nEnd Sub\r\n```",
+      "```vb\r\nPublic Sub DemoCloneCursor()\r\n  Dim cursor As IEnumVARIANT, snapshot As IEnumVARIANT\r\n  Dim item As Variant, fetched As Long\r\n  Set cursor = New stdNativeSquares\r\n  cursor.Skip 2\r\n  cursor.Clone snapshot\r\n  cursor.Reset\r\n  cursor.Next 1, item, fetched\r\n  Debug.Print item                        '1 after Reset\r\n  snapshot.Next 1, item, fetched\r\n  Debug.Print item                        '9 at the saved position\r\nEnd Sub\r\n```"
+    ],
+    "devNotes": [],
+    "todos": [],
+    "requires": [],
+    "methods": [
+      {
+        "name": "Enable",
+        "description": "Adapt the loaded stdole IEnumVARIANT for the compiler. Run before compiling the implementing class.",
+        "remarks": [
+          "No files are saved and no registry entries are created. Calling Enable twice is harmless."
+        ],
+        "examples": [
+          "Call stdNativeEnum.Enable"
+        ],
+        "params": [],
+        "returns": null,
+        "deprecation": {
+          "status": false,
+          "message": ""
+        },
+        "isDefaultMember": false,
+        "devNotes": [],
+        "todos": [],
+        "isProtected": false,
+        "throws": [],
+        "requires": [],
+        "isStatic": false
+      },
+      {
+        "name": "Restore",
+        "description": "Restore the original unsigned count types and output flags for subsequent compilations.",
+        "remarks": [
+          "Finish all enumeration first. Already compiled code can retain its bindings."
+        ],
+        "examples": [],
+        "params": [],
+        "returns": null,
+        "deprecation": {
+          "status": false,
+          "message": ""
+        },
+        "isDefaultMember": false,
+        "devNotes": [],
+        "todos": [],
+        "isProtected": false,
+        "throws": [],
+        "requires": [],
+        "isStatic": false
+      },
+      {
+        "name": "EndOfSequence",
+        "description": "End the calling interface Sub with S_FALSE on a short Next or Skip.",
+        "remarks": [
+          "Call directly from the implementing Sub on its own line immediately before Exit Sub."
+        ],
+        "examples": [
+          "Call stdNativeEnum.EndOfSequence(status)"
+        ],
+        "params": [
+          {
+            "name": "status",
+            "type": "Long",
+            "description": "The first local variable in the caller, declared Dim status As Long.",
+            "optional": false,
+            "defaultValue": null,
+            "paramArray": false,
+            "referenceType": "ByRef"
+          }
+        ],
+        "returns": null,
+        "deprecation": {
+          "status": false,
+          "message": ""
+        },
+        "isDefaultMember": false,
+        "devNotes": [],
+        "todos": [],
+        "isProtected": false,
+        "throws": [],
+        "requires": [],
+        "isStatic": false
+      }
+    ],
+    "properties": []
+  },
+  {
     "ai": "AI:X",
     "aiDate": "2026-11-10",
     "aiDescription": "This Extended MAPI class was written with gpt-6-astra (#189).",

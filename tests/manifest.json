@@ -44,6 +44,45 @@
       "result": "assertions"
     },
     {
+      "id": "stdNativeDispatch",
+      "kind": "vba",
+      "files": [
+        "src/stdNativeDispatch.bas",
+        "tests/harnesses/stdNativeDispatch/stdDispatchExample.cls",
+        "tests/harnesses/stdNativeDispatch/stdDirectExample.cls",
+        "tests/harnesses/stdNativeDispatch/stdNativeDispatchTests.bas"
+      ],
+      "cases": {
+        "testAll": "stdNativeDispatchTests.testAll"
+      },
+      "hosts": [
+        "Excel",
+        "Word"
+      ],
+      "default": false,
+      "result": "assertions",
+      "requirements": "experimental Windows x64 VBA7, compile on demand"
+    },
+    {
+      "id": "stdNativeEnum",
+      "kind": "vba",
+      "files": [
+        "src/stdNativeEnum.bas",
+        "tests/harnesses/stdNativeEnum/stdNativeSquares.cls",
+        "tests/harnesses/stdNativeEnum/stdNativeEnumTests.bas"
+      ],
+      "cases": {
+        "testAll": "stdNativeEnumTests.testAll"
+      },
+      "hosts": [
+        "Excel",
+        "Word"
+      ],
+      "default": false,
+      "result": "assertions",
+      "requirements": "experimental Windows x64 VBE7 7.01.1164, compile on demand"
+    },
+    {
       "id": "stdCallback",
       "kind": "vba",
       "files": [
