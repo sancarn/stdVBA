@@ -14568,16 +14568,363 @@
   {
     "ai": "AI:X",
     "aiDate": "2026-10-25",
-    "aiDescription": "Codex implemented runtime inspection, aggregate expansion, object capture and string interpolation.",
+    "aiDescription": "Codex implemented runtime inspection, aggregate expansion, object capture, string interpolation, mode inspection, line execution, diagnostics, callback and inline error handling, forward jumps and project properties.",
     "name": "stdRuntime",
     "fileName": "stdRuntime.cls",
-    "description": "Inspect caller locals and interpolate strings. Automatic capture requires a verified Windows x64 VBE7 build (7.01.1158 or 7.01.1164).",
+    "description": "Inspect caller locals, interpolate strings, inspect errors, edit project properties, handle errors, skip statements, create classes and run VBA lines. Native calls require a verified Windows x64 VBE7 build (7.01.1158 or 7.01.1164).",
     "remarks": [],
     "examples": [],
     "devNotes": [],
     "todos": [],
     "requires": [],
     "methods": [
+      {
+        "name": "Try",
+        "description": "Run a callback with a local VBA error handler or guard an inline With block.",
+        "remarks": [
+          "With a callback, only task.Run is guarded. Statements inside the With block run afterwards.",
+          "Inline mode is experimental on Windows x64 VBE7 7.01.1164. Read Catch and CaughtLine on the receiver immediately after End With. Use only matching inline Try blocks for nested With statements. Do not branch out or replace the handler inside the block."
+        ],
+        "examples": [
+          "With stdRuntime.Try(task)\r\n   If .Catch Then Debug.Print .ErrorNumber, .ErrorDescription\r\n End With",
+          "With stdRuntime.Try\r\n   Err.Raise 11\r\n End With\r\n If stdRuntime.Catch Then Debug.Print stdRuntime.ErrorDescription"
+        ],
+        "params": [
+          {
+            "name": "task",
+            "type": "Variant",
+            "description": "Object with a public parameterless Run method, such as a bound stdCallback. Omit only in With stdRuntime.Try.",
+            "optional": true,
+            "defaultValue": null,
+            "paramArray": false,
+            "referenceType": "ByVal"
+          }
+        ],
+        "returns": {
+          "type": "stdRuntime",
+          "description": "An independent callback outcome with Catch, ErrorNumber, ErrorSource and ErrorDescription, or a temporary guard for inline use. The callback return value is discarded."
+        },
+        "deprecation": {
+          "status": false,
+          "message": ""
+        },
+        "isDefaultMember": false,
+        "devNotes": [],
+        "todos": [],
+        "isProtected": false,
+        "throws": [],
+        "requires": [],
+        "isStatic": false
+      },
+      {
+        "name": "JumpToLine",
+        "description": "Resume at a later line in the same procedure after a direct, standalone call.",
+        "remarks": [
+          "Experimental on Windows x64 VBE7 7.01.1164. Only simple straight-line statements can be skipped."
+        ],
+        "examples": [
+          "stdRuntime.JumpToLine stdRuntime.CurrentLine + 2\r\n Stop\r\n Debug.Print \"Yay!\""
+        ],
+        "params": [
+          {
+            "name": "lineNumber",
+            "type": "Long",
+            "description": "One-based module line at the start of an executable statement.",
+            "optional": false,
+            "defaultValue": null,
+            "paramArray": false,
+            "referenceType": "ByVal"
+          }
+        ],
+        "returns": null,
+        "deprecation": {
+          "status": false,
+          "message": ""
+        },
+        "isDefaultMember": false,
+        "devNotes": [],
+        "todos": [],
+        "isProtected": false,
+        "throws": [],
+        "requires": [],
+        "isStatic": false
+      },
+      {
+        "name": "GetCallStack",
+        "description": "Snapshot live VBA frames, starting with the direct caller.",
+        "remarks": [
+          "Frames already unwound are absent. The debugger mode is unchanged."
+        ],
+        "examples": [
+          "Dim row As Variant\r\n For Each row In stdRuntime.GetCallStack()\r\n   Debug.Print row(0), row(1), row(2), row(3)\r\n Next"
+        ],
+        "params": [],
+        "returns": {
+          "type": "Collection",
+          "description": "Collection of Array(module name, procedure name, current line, error line). Lines are one-based or zero if unavailable."
+        },
+        "deprecation": {
+          "status": false,
+          "message": ""
+        },
+        "isDefaultMember": false,
+        "devNotes": [],
+        "todos": [],
+        "isProtected": false,
+        "throws": [],
+        "requires": [],
+        "isStatic": false
+      },
+      {
+        "name": "EberrOfScode",
+        "description": "Map a COM SCODE to a VBA error number.",
+        "remarks": [],
+        "examples": [],
+        "params": [
+          {
+            "name": "scode",
+            "type": "Long",
+            "description": "Signed 32-bit COM status.",
+            "optional": false,
+            "defaultValue": null,
+            "paramArray": false,
+            "referenceType": "ByVal"
+          }
+        ],
+        "returns": {
+          "type": "Long",
+          "description": "Native error mapping, for example 11 for &H800A000B."
+        },
+        "deprecation": {
+          "status": false,
+          "message": ""
+        },
+        "isDefaultMember": false,
+        "devNotes": [],
+        "todos": [],
+        "isProtected": false,
+        "throws": [],
+        "requires": [],
+        "isStatic": false
+      },
+      {
+        "name": "TipEberrOfHresult",
+        "description": "Map a COM HRESULT to a VBA error number.",
+        "remarks": [],
+        "examples": [],
+        "params": [
+          {
+            "name": "hresult",
+            "type": "Long",
+            "description": "Signed 32-bit COM status.",
+            "optional": false,
+            "defaultValue": null,
+            "paramArray": false,
+            "referenceType": "ByVal"
+          }
+        ],
+        "returns": {
+          "type": "Long",
+          "description": "Native error mapping, for example 11 for &H800A000B."
+        },
+        "deprecation": {
+          "status": false,
+          "message": ""
+        },
+        "isDefaultMember": false,
+        "devNotes": [],
+        "todos": [],
+        "isProtected": false,
+        "throws": [],
+        "requires": [],
+        "isStatic": false
+      },
+      {
+        "name": "TipIsValidModuleName",
+        "description": "Check for a project-level name conflict.",
+        "remarks": [],
+        "examples": [],
+        "params": [
+          {
+            "name": "moduleName",
+            "type": "String",
+            "description": "Proposed simple module name.",
+            "optional": false,
+            "defaultValue": null,
+            "paramArray": false,
+            "referenceType": "ByVal"
+          }
+        ],
+        "returns": {
+          "type": "Boolean",
+          "description": "True when the engine finds no conflict. This is not a complete syntax check."
+        },
+        "deprecation": {
+          "status": false,
+          "message": ""
+        },
+        "isDefaultMember": false,
+        "devNotes": [],
+        "todos": [],
+        "isProtected": false,
+        "throws": [],
+        "requires": [],
+        "isStatic": false
+      },
+      {
+        "name": "TipGetModule",
+        "description": "Read a module in the project containing stdRuntime.",
+        "remarks": [],
+        "examples": [],
+        "params": [
+          {
+            "name": "index",
+            "type": "Long",
+            "description": "Zero-based index below TipGetModuleCount.",
+            "optional": false,
+            "defaultValue": null,
+            "paramArray": false,
+            "referenceType": "ByVal"
+          }
+        ],
+        "returns": {
+          "type": "Variant",
+          "description": "Array(name, description, native flags, modified). The module reference is released before returning."
+        },
+        "deprecation": {
+          "status": false,
+          "message": ""
+        },
+        "isDefaultMember": false,
+        "devNotes": [],
+        "todos": [],
+        "isProtected": false,
+        "throws": [],
+        "requires": [],
+        "isStatic": false
+      },
+      {
+        "name": "TipGetModuleOfName",
+        "description": "Read a module in the project containing stdRuntime.",
+        "remarks": [],
+        "examples": [],
+        "params": [
+          {
+            "name": "moduleName",
+            "type": "String",
+            "description": "Simple module name in this project.",
+            "optional": false,
+            "defaultValue": null,
+            "paramArray": false,
+            "referenceType": "ByVal"
+          }
+        ],
+        "returns": {
+          "type": "Variant",
+          "description": "Array(name, description, native flags, modified). The module reference is released before returning."
+        },
+        "deprecation": {
+          "status": false,
+          "message": ""
+        },
+        "isDefaultMember": false,
+        "devNotes": [],
+        "todos": [],
+        "isProtected": false,
+        "throws": [],
+        "requires": [],
+        "isStatic": false
+      },
+      {
+        "name": "TipCreateInstance",
+        "description": "Create an ordinary private VBA class in this project by name, without evaluating code.",
+        "remarks": [
+          "The engine compiles the target module. Use only trusted classes. Document modules and forms are unsupported."
+        ],
+        "examples": [
+          "Dim o As Object\r\n Set o = stdRuntime.TipCreateInstance(\"Class1\")"
+        ],
+        "params": [
+          {
+            "name": "className",
+            "type": "String",
+            "description": "Simple ASCII class module name.",
+            "optional": false,
+            "defaultValue": null,
+            "paramArray": false,
+            "referenceType": "ByVal"
+          }
+        ],
+        "returns": {
+          "type": "Object",
+          "description": "A new instance after Class_Initialize runs."
+        },
+        "deprecation": {
+          "status": false,
+          "message": ""
+        },
+        "isDefaultMember": false,
+        "devNotes": [],
+        "todos": [],
+        "isProtected": false,
+        "throws": [],
+        "requires": [],
+        "isStatic": false
+      },
+      {
+        "name": "EbExecuteLine",
+        "description": "Run a trusted statement or evaluate an expression in the project containing stdRuntime.",
+        "remarks": [
+          "Executes VBA with the host's permissions. Never pass untrusted text. Requires a verified Windows x64 VBE7 build.",
+          "An assignment takes precedence over a comparison. Use parentheses to force a comparison.",
+          "Handle errors inside the called procedure or class initializer. Unhandled errors can display a VBE dialog.",
+          "A nonzero native status raises vbObjectError + 2101 with the status in the description.",
+          "The 1023-byte ANSI limit includes the expression wrapper except for recognized assignments, Call and Debug.Print statements."
+        ],
+        "examples": [
+          "Dim o As Object\r\n Set o = stdRuntime.EbExecuteLine(\"New Class1\")\r\n Debug.Print stdRuntime.EbExecuteLine(\"1 + 1\")"
+        ],
+        "params": [
+          {
+            "name": "code",
+            "type": "String",
+            "description": "One Immediate window line, expression or New followed by a simple ASCII class name.",
+            "optional": false,
+            "defaultValue": null,
+            "paramArray": false,
+            "referenceType": "ByVal"
+          },
+          {
+            "name": "checkOnly",
+            "type": "Boolean",
+            "description": "Check the line without running it. Defaults to False.",
+            "optional": true,
+            "defaultValue": "False",
+            "paramArray": false,
+            "referenceType": "ByVal"
+          }
+        ],
+        "returns": {
+          "type": "Variant",
+          "description": "The expression value or object, a fresh instance for New ClassName, or Null for a statement or check-only call."
+        },
+        "deprecation": {
+          "status": false,
+          "message": ""
+        },
+        "isDefaultMember": false,
+        "devNotes": [],
+        "todos": [],
+        "isProtected": false,
+        "throws": [
+          {
+            "errNumber": 5,
+            "errText": "Invalid line, invalid class name or nested execution."
+          }
+        ],
+        "requires": [],
+        "isStatic": false
+      },
       {
         "name": "GetVars",
         "description": "Print and return local names, declared types, and formatted values.",
@@ -14692,7 +15039,618 @@
         "isStatic": false
       }
     ],
-    "properties": [],
+    "properties": [
+      {
+        "name": "Catch",
+        "access": "ReadOnly",
+        "description": "Whether the callback or the last completed inline Try block raised an error.",
+        "remarks": [],
+        "examples": [],
+        "params": [],
+        "returns": {
+          "type": "Boolean",
+          "description": "True on failure."
+        },
+        "deprecation": {
+          "status": false,
+          "message": ""
+        },
+        "isDefaultMember": false,
+        "devNotes": [],
+        "todos": [],
+        "isProtected": false,
+        "throws": [],
+        "requires": [],
+        "isStatic": false
+      },
+      {
+        "name": "CaughtLine",
+        "access": "ReadOnly",
+        "description": "The saved failure site of the last completed inline Try on this instance.",
+        "remarks": [],
+        "examples": [],
+        "params": [],
+        "returns": {
+          "type": "Long",
+          "description": "One-based module line in the handling procedure, or zero if unavailable."
+        },
+        "deprecation": {
+          "status": false,
+          "message": ""
+        },
+        "isDefaultMember": false,
+        "devNotes": [],
+        "todos": [],
+        "isProtected": false,
+        "throws": [],
+        "requires": [],
+        "isStatic": false
+      },
+      {
+        "name": "ErrorNumber",
+        "access": "ReadOnly",
+        "description": "The error number captured by Try.",
+        "remarks": [],
+        "examples": [],
+        "params": [],
+        "returns": {
+          "type": "Long",
+          "description": "Zero on success."
+        },
+        "deprecation": {
+          "status": false,
+          "message": ""
+        },
+        "isDefaultMember": false,
+        "devNotes": [],
+        "todos": [],
+        "isProtected": false,
+        "throws": [],
+        "requires": [],
+        "isStatic": false
+      },
+      {
+        "name": "ErrorSource",
+        "access": "ReadOnly",
+        "description": "The error source captured by Try.",
+        "remarks": [],
+        "examples": [],
+        "params": [],
+        "returns": {
+          "type": "String",
+          "description": "An empty string on success."
+        },
+        "deprecation": {
+          "status": false,
+          "message": ""
+        },
+        "isDefaultMember": false,
+        "devNotes": [],
+        "todos": [],
+        "isProtected": false,
+        "throws": [],
+        "requires": [],
+        "isStatic": false
+      },
+      {
+        "name": "ErrorDescription",
+        "access": "ReadOnly",
+        "description": "The error description captured by Try.",
+        "remarks": [],
+        "examples": [],
+        "params": [],
+        "returns": {
+          "type": "String",
+          "description": "An empty string on success."
+        },
+        "deprecation": {
+          "status": false,
+          "message": ""
+        },
+        "isDefaultMember": false,
+        "devNotes": [],
+        "todos": [],
+        "isProtected": false,
+        "throws": [],
+        "requires": [],
+        "isStatic": false
+      },
+      {
+        "name": "CurrentLine",
+        "access": "ReadOnly",
+        "description": "Locate the current statement in the calling procedure.",
+        "remarks": [],
+        "examples": [],
+        "params": [],
+        "returns": {
+          "type": "Long",
+          "description": "One-based module line, or zero if the statement cannot be mapped."
+        },
+        "deprecation": {
+          "status": false,
+          "message": ""
+        },
+        "isDefaultMember": false,
+        "devNotes": [],
+        "todos": [],
+        "isProtected": false,
+        "throws": [],
+        "requires": [],
+        "isStatic": false
+      },
+      {
+        "name": "ErrorLine",
+        "access": "ReadOnly",
+        "description": "Locate the statement that transferred control to the caller's active On Error GoTo handler.",
+        "remarks": [
+          "Read before Resume. A propagated error identifies the call site in the handling procedure. This does not assign Erl."
+        ],
+        "examples": [
+          "Failed:\r\n Debug.Print Err.Number, stdRuntime.ErrorLine"
+        ],
+        "params": [],
+        "returns": {
+          "type": "Long",
+          "description": "One-based module line, or zero when the caller has no saved exception site."
+        },
+        "deprecation": {
+          "status": false,
+          "message": ""
+        },
+        "isDefaultMember": false,
+        "devNotes": [],
+        "todos": [],
+        "isProtected": false,
+        "throws": [],
+        "requires": [],
+        "isStatic": false
+      },
+      {
+        "name": "EbGetVersion",
+        "access": "ReadOnly",
+        "description": "Read the four version components reported by the engine.",
+        "remarks": [],
+        "examples": [],
+        "params": [],
+        "returns": {
+          "type": "String",
+          "description": "Major.minor.build.revision, for example 7.1.1164.16."
+        },
+        "deprecation": {
+          "status": false,
+          "message": ""
+        },
+        "isDefaultMember": false,
+        "devNotes": [],
+        "todos": [],
+        "isProtected": false,
+        "throws": [],
+        "requires": [],
+        "isStatic": false
+      },
+      {
+        "name": "IsVBAInitialized",
+        "access": "ReadOnly",
+        "description": "Whether the VBA engine is initialized. A macro normally observes True.",
+        "remarks": [],
+        "examples": [],
+        "params": [],
+        "returns": {
+          "type": "Boolean",
+          "description": "Boolean value reported by VBE7."
+        },
+        "deprecation": {
+          "status": false,
+          "message": ""
+        },
+        "isDefaultMember": false,
+        "devNotes": [],
+        "todos": [],
+        "isProtected": false,
+        "throws": [],
+        "requires": [],
+        "isStatic": false
+      },
+      {
+        "name": "EbGetStepMode",
+        "access": "ReadOnly",
+        "description": "Native debugger stepping mode. Zero means no stepping.",
+        "remarks": [],
+        "examples": [],
+        "params": [],
+        "returns": {
+          "type": "Long",
+          "description": "Long value reported by VBE7."
+        },
+        "deprecation": {
+          "status": false,
+          "message": ""
+        },
+        "isDefaultMember": false,
+        "devNotes": [],
+        "todos": [],
+        "isProtected": false,
+        "throws": [],
+        "requires": [],
+        "isStatic": false
+      },
+      {
+        "name": "TipIsProjCompiled",
+        "access": "ReadOnly",
+        "description": "Whether the engine considers all modules in this project compiled.",
+        "remarks": [],
+        "examples": [],
+        "params": [],
+        "returns": {
+          "type": "Boolean",
+          "description": "Boolean value reported by VBE7."
+        },
+        "deprecation": {
+          "status": false,
+          "message": ""
+        },
+        "isDefaultMember": false,
+        "devNotes": [],
+        "todos": [],
+        "isProtected": false,
+        "throws": [],
+        "requires": [],
+        "isStatic": false
+      },
+      {
+        "name": "TipIsWizard",
+        "access": "ReadOnly",
+        "description": "Whether the engine marks this project as a wizard.",
+        "remarks": [],
+        "examples": [],
+        "params": [],
+        "returns": {
+          "type": "Boolean",
+          "description": "Boolean value reported by VBE7."
+        },
+        "deprecation": {
+          "status": false,
+          "message": ""
+        },
+        "isDefaultMember": false,
+        "devNotes": [],
+        "todos": [],
+        "isProtected": false,
+        "throws": [],
+        "requires": [],
+        "isStatic": false
+      },
+      {
+        "name": "TipGetProjName",
+        "access": "ReadOnly",
+        "description": "Read the project name for the project containing stdRuntime.",
+        "remarks": [],
+        "examples": [],
+        "params": [],
+        "returns": {
+          "type": "String",
+          "description": "The project name."
+        },
+        "deprecation": {
+          "status": false,
+          "message": ""
+        },
+        "isDefaultMember": false,
+        "devNotes": [],
+        "todos": [],
+        "isProtected": false,
+        "throws": [],
+        "requires": [],
+        "isStatic": false
+      },
+      {
+        "name": "ProjectDescription",
+        "access": "ReadWrite",
+        "description": "Read or set the description for the project containing stdRuntime.",
+        "remarks": [],
+        "examples": [],
+        "params": [],
+        "returns": {
+          "type": "String",
+          "description": "The project description."
+        },
+        "deprecation": {
+          "status": false,
+          "message": ""
+        },
+        "isDefaultMember": false,
+        "devNotes": [],
+        "todos": [],
+        "isProtected": false,
+        "throws": [],
+        "requires": [],
+        "isStatic": false
+      },
+      {
+        "name": "ProjectHelpFile",
+        "access": "ReadWrite",
+        "description": "Read or set the help file path for the project containing stdRuntime.",
+        "remarks": [],
+        "examples": [],
+        "params": [],
+        "returns": {
+          "type": "String",
+          "description": "The project help file path."
+        },
+        "deprecation": {
+          "status": false,
+          "message": ""
+        },
+        "isDefaultMember": false,
+        "devNotes": [],
+        "todos": [],
+        "isProtected": false,
+        "throws": [],
+        "requires": [],
+        "isStatic": false
+      },
+      {
+        "name": "ProjectHelpContextID",
+        "access": "ReadWrite",
+        "description": "Read or set the help context ID for the project containing stdRuntime.",
+        "remarks": [],
+        "examples": [],
+        "params": [],
+        "returns": {
+          "type": "Long",
+          "description": "The project help context ID."
+        },
+        "deprecation": {
+          "status": false,
+          "message": ""
+        },
+        "isDefaultMember": false,
+        "devNotes": [],
+        "todos": [],
+        "isProtected": false,
+        "throws": [],
+        "requires": [],
+        "isStatic": false
+      },
+      {
+        "name": "ConditionalCompilationArguments",
+        "access": "ReadWrite",
+        "description": "Read or set the conditional compilation arguments for the project containing stdRuntime.",
+        "remarks": [
+          "Use an empty string to clear all constants. Recompile before relying on a changed #If branch."
+        ],
+        "examples": [
+          "stdRuntime.ConditionalCompilationArguments = \"TraceMode=1:Revision=17\""
+        ],
+        "params": [],
+        "returns": {
+          "type": "String",
+          "description": "The project conditional compilation arguments."
+        },
+        "deprecation": {
+          "status": false,
+          "message": ""
+        },
+        "isDefaultMember": false,
+        "devNotes": [],
+        "todos": [],
+        "isProtected": false,
+        "throws": [],
+        "requires": [],
+        "isStatic": false
+      },
+      {
+        "name": "TipGetDocOfProject",
+        "access": "ReadOnly",
+        "description": "Read the project description for the project containing stdRuntime.",
+        "remarks": [],
+        "examples": [],
+        "params": [],
+        "returns": {
+          "type": "String",
+          "description": "The project description."
+        },
+        "deprecation": {
+          "status": false,
+          "message": ""
+        },
+        "isDefaultMember": false,
+        "devNotes": [],
+        "todos": [],
+        "isProtected": false,
+        "throws": [],
+        "requires": [],
+        "isStatic": false
+      },
+      {
+        "name": "TipGetHelpFileOfProject",
+        "access": "ReadOnly",
+        "description": "Read the project help file path for the project containing stdRuntime.",
+        "remarks": [],
+        "examples": [],
+        "params": [],
+        "returns": {
+          "type": "String",
+          "description": "The project help file path."
+        },
+        "deprecation": {
+          "status": false,
+          "message": ""
+        },
+        "isDefaultMember": false,
+        "devNotes": [],
+        "todos": [],
+        "isProtected": false,
+        "throws": [],
+        "requires": [],
+        "isStatic": false
+      },
+      {
+        "name": "TipGetHelpContextOfProject",
+        "access": "ReadOnly",
+        "description": "Read the project help context ID for the project containing stdRuntime.",
+        "remarks": [],
+        "examples": [],
+        "params": [],
+        "returns": {
+          "type": "Long",
+          "description": "The project help context ID."
+        },
+        "deprecation": {
+          "status": false,
+          "message": ""
+        },
+        "isDefaultMember": false,
+        "devNotes": [],
+        "todos": [],
+        "isProtected": false,
+        "throws": [],
+        "requires": [],
+        "isStatic": false
+      },
+      {
+        "name": "TipGetLcid",
+        "access": "ReadOnly",
+        "description": "Read the engine project LCID (fixed at 1033 on 7.01.1164) for the project containing stdRuntime.",
+        "remarks": [],
+        "examples": [],
+        "params": [],
+        "returns": {
+          "type": "Long",
+          "description": "The engine project LCID (fixed at 1033 on 7.01.1164)."
+        },
+        "deprecation": {
+          "status": false,
+          "message": ""
+        },
+        "isDefaultMember": false,
+        "devNotes": [],
+        "todos": [],
+        "isProtected": false,
+        "throws": [],
+        "requires": [],
+        "isStatic": false
+      },
+      {
+        "name": "TipIsProjModified",
+        "access": "ReadOnly",
+        "description": "Read the project modification flag for the project containing stdRuntime.",
+        "remarks": [],
+        "examples": [],
+        "params": [],
+        "returns": {
+          "type": "Boolean",
+          "description": "The project modification flag."
+        },
+        "deprecation": {
+          "status": false,
+          "message": ""
+        },
+        "isDefaultMember": false,
+        "devNotes": [],
+        "todos": [],
+        "isProtected": false,
+        "throws": [],
+        "requires": [],
+        "isStatic": false
+      },
+      {
+        "name": "TipGetProjRefLibCount",
+        "access": "ReadOnly",
+        "description": "Read the number of referenced libraries for the project containing stdRuntime.",
+        "remarks": [],
+        "examples": [],
+        "params": [],
+        "returns": {
+          "type": "Long",
+          "description": "The number of referenced libraries."
+        },
+        "deprecation": {
+          "status": false,
+          "message": ""
+        },
+        "isDefaultMember": false,
+        "devNotes": [],
+        "todos": [],
+        "isProtected": false,
+        "throws": [],
+        "requires": [],
+        "isStatic": false
+      },
+      {
+        "name": "TipGetReferencingProjCount",
+        "access": "ReadOnly",
+        "description": "Read the number of projects referencing this project for the project containing stdRuntime.",
+        "remarks": [],
+        "examples": [],
+        "params": [],
+        "returns": {
+          "type": "Long",
+          "description": "The number of projects referencing this project."
+        },
+        "deprecation": {
+          "status": false,
+          "message": ""
+        },
+        "isDefaultMember": false,
+        "devNotes": [],
+        "todos": [],
+        "isProtected": false,
+        "throws": [],
+        "requires": [],
+        "isStatic": false
+      },
+      {
+        "name": "TipGetModuleCount",
+        "access": "ReadOnly",
+        "description": "Read the number of modules in the engine module list for the project containing stdRuntime.",
+        "remarks": [],
+        "examples": [],
+        "params": [],
+        "returns": {
+          "type": "Long",
+          "description": "The number of modules in the engine module list."
+        },
+        "deprecation": {
+          "status": false,
+          "message": ""
+        },
+        "isDefaultMember": false,
+        "devNotes": [],
+        "todos": [],
+        "isProtected": false,
+        "throws": [],
+        "requires": [],
+        "isStatic": false
+      },
+      {
+        "name": "EbMode",
+        "access": "ReadOnly",
+        "description": "Read the current native VBA execution mode.",
+        "remarks": [
+          "The values differ from VBIDE.vbext_VBAMode. Requires a verified Windows x64 VBE7 build."
+        ],
+        "examples": [
+          "Debug.Print stdRuntime.EbMode"
+        ],
+        "params": [],
+        "returns": {
+          "type": "EEbMode",
+          "description": "EbDesign (0), EbRun (1) or EbBreak (2). A running macro normally observes EbRun."
+        },
+        "deprecation": {
+          "status": false,
+          "message": ""
+        },
+        "isDefaultMember": false,
+        "devNotes": [],
+        "todos": [],
+        "isProtected": false,
+        "throws": [],
+        "requires": [],
+        "isStatic": false
+      }
+    ],
     "constructors": [],
     "events": [],
     "implements": []

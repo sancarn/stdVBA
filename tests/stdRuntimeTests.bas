@@ -1,7 +1,7 @@
 Attribute VB_Name = "stdRuntimeTests"
 '@module
 '@aidate 2026-12-24
-'@aidesc Codex added tests for aggregate expansion and object lifetimes.
+'@aidesc Codex added tests for aggregate expansion, object lifetimes, execution mode, line execution, error diagnostics, callback and inline handlers, jumps, class activation and project properties.
 Option Explicit
 
 Private Type TPoint
@@ -21,6 +21,7 @@ Private Enum ESample
 End Enum
 
 Private emptyCapture As Collection
+Public LineMarker As Long
 
 Public Function RuntimeProbe() As String
   Dim a As Long: a = 1
@@ -60,11 +61,344 @@ Public Function RuntimeTests() As String
   Set emptyCapture = Nothing
   TestClass
   TestConstants
-  RuntimeTests = "PASS: example, scalars (10 captures), recursion, parameters, empty procedure, class caller, constants, interpolation, expansion"
+  TestEbExecuteLine
+  TestLineValues
+  TestRuntimeMetadata
+  TestRuntimeErrors
+  TestRuntimeTry
+  If stdRuntime.EbGetVersion Like "7.1.1164.*" Then
+    TestInlineTry
+    TestNestedWithRejected
+    TestJumpToLine
+  End If
+  RuntimeTests = "PASS: example, scalars (10 captures), recursion, parameters, empty procedure, class caller, constants, interpolation, expansion, mode, line execution, metadata, error lines, callbacks"
+  If stdRuntime.EbGetVersion Like "7.1.1164.*" Then RuntimeTests = RuntimeTests & ", inline Try, forward jumps"
   Exit Function
 Failed:
   RuntimeTests = "FAIL " & Err.Number & ": " & Err.Description
 End Function
+
+Private Sub TestRuntimeMetadata()
+  Dim i As Long, row As Variant, found As Boolean, a As Object, b As Object, status As Long
+  AssertEqual stdRuntime.IsVBAInitialized, True, "initialized"
+  AssertEqual stdRuntime.EbGetVersion Like "7.1.*.*", True, "version"
+  AssertEqual stdRuntime.EbGetStepMode >= 0, True, "step mode"
+  AssertEqual stdRuntime.EberrOfScode(&H800A000B), 11, "SCODE"
+  AssertEqual stdRuntime.TipEberrOfHresult(&H800A000B), 11, "HRESULT"
+  AssertEqual Len(stdRuntime.TipGetProjName) > 0, True, "project name"
+  AssertEqual stdRuntime.TipGetLcid > 0, True, "LCID"
+  AssertEqual stdRuntime.TipGetProjRefLibCount > 0, True, "library count"
+  AssertEqual stdRuntime.TipGetReferencingProjCount >= 0, True, "referencing projects"
+  AssertEqual VarType(stdRuntime.TipIsProjModified), vbBoolean, "modified"
+  AssertEqual VarType(stdRuntime.TipIsProjCompiled), vbBoolean, "compiled"
+  AssertEqual VarType(stdRuntime.TipIsWizard), vbBoolean, "wizard"
+  AssertEqual VarType(stdRuntime.TipGetDocOfProject), vbString, "description"
+  AssertEqual VarType(stdRuntime.TipGetHelpFileOfProject), vbString, "help file"
+  AssertEqual VarType(stdRuntime.TipGetHelpContextOfProject), vbLong, "help context"
+  AssertEqual stdRuntime.TipIsValidModuleName("stdRuntime"), False, "name conflict"
+  For i = 0 To stdRuntime.TipGetModuleCount - 1
+    row = stdRuntime.TipGetModule(i)
+    If row(0) = "stdRuntimeTests" Then found = True
+  Next
+  AssertEqual found, True, "enumerated standard module"
+  row = stdRuntime.TipGetModuleOfName("stdRuntimeTestHelper")
+  AssertEqual row(0), "stdRuntimeTestHelper", "name lookup"
+  AssertEqual VarType(row(1)), vbString, "module description"
+  AssertEqual row(2), &H402, "private class flags"
+  AssertEqual VarType(row(3)), vbBoolean, "module modified"
+  On Error Resume Next
+  Set a = stdRuntime.TipCreateInstance("stdRuntimeTests")
+  status = Err.Number
+  On Error GoTo 0
+  AssertEqual status, 5, "reject standard module"
+  On Error Resume Next
+  Set a = stdRuntime.TipCreateInstance("NoSuchRuntimeClass")
+  status = Err.Number
+  On Error GoTo 0
+  AssertEqual status, vbObjectError + 2101, "reject missing class"
+  Set a = stdRuntime.TipCreateInstance("stdRuntimeTestHelper")
+  Set b = stdRuntime.TipCreateInstance("stdRuntimeTestHelper")
+  AssertEqual a Is b, False, "separate class instances"
+  a.Run
+  AssertEqual b.Runs, 0, "separate class state"
+End Sub
+
+Private Sub TestRuntimeErrors()
+  Dim stack As Collection, helper As New stdRuntimeTestHelper, current As Long, fault As Long
+  Set stack = helper.CaptureStack()
+  AssertEqual stack(1)(0), "stdRuntimeTestHelper", "class module in stack"
+  AssertEqual stack(1)(1), "CaptureStack", "class procedure in stack"
+  AssertEqual stack(2)(1), "TestRuntimeErrors", "parent procedure"
+  AssertEqual stdRuntime.ErrorLine, 0, "outside handler"
+  On Error GoTo Failed
+  Set stack = stdRuntime.GetCallStack()
+  Err.Raise 11, "RuntimeTest", "unnumbered"
+  Exit Sub
+Failed:
+  fault = stdRuntime.ErrorLine
+  AssertEqual Err.Number, 11, "original error number"
+  AssertEqual Err.Description, "unnumbered", "original error text"
+  AssertEqual Erl, 0, "no numeric labels"
+  current = stack(1)(2)
+  AssertEqual current > 0, True, "live statement"
+  AssertEqual fault, current + 1, "line after capture"
+  Set stack = stdRuntime.GetCallStack()
+  AssertEqual stack(1)(3), fault, "fault separate from handler"
+  AssertEqual stack(1)(2) > fault, True, "active handler line"
+  Resume Recovered
+Recovered:
+  AssertEqual stdRuntime.ErrorLine, 0, "after resume"
+End Sub
+
+Private Sub TestInlineTry()
+  Dim marker As Long, inner As Long, task As New stdRuntimeTestHelper, site As Long
+  On Error GoTo PreviousHandler
+  With stdRuntime.Try
+    marker = 1
+    site = stdRuntime.CurrentLine + 1
+    Err.Raise 123, "Inline", "first failure"
+    marker = 2
+  End With
+  AssertEqual Err.Number, 0, "inline cleared Err"
+  AssertEqual stdRuntime.Catch, True, "inline caught"
+  AssertEqual stdRuntime.ErrorNumber, 123, "inline number"
+  AssertEqual stdRuntime.ErrorSource, "Inline", "inline source"
+  AssertEqual stdRuntime.ErrorDescription, "first failure", "inline description"
+  AssertEqual stdRuntime.CaughtLine, site, "inline site"
+  AssertEqual stdRuntime.ErrorLine, 0, "no active handler"
+  AssertEqual marker, 1, "skipped remainder"
+  task.ShouldFail = True
+  With stdRuntime.Try
+    With stdRuntime.Try
+      task.Run
+      marker = 3
+    End With
+    inner = stdRuntime.ErrorNumber
+    Err.Raise 456
+    marker = 4
+  End With
+  AssertEqual inner, 1234, "propagated call in inner block"
+  AssertEqual stdRuntime.ErrorNumber, 456, "outer block"
+  AssertEqual marker, 1, "nested skips"
+  With stdRuntime.Try
+    marker = 5
+  End With
+  AssertEqual marker, 5, "normal completion"
+  AssertEqual stdRuntime.Catch, False, "clear previous error"
+  AssertEqual stdRuntime.CaughtLine, 0, "clear previous site"
+  Err.Raise 789
+  Err.Raise 5, , "Expected previous handler"
+PreviousHandler:
+  If Err.Number <> 789 Then Err.Raise Err.Number, Err.Source, Err.Description
+  Resume Recovered
+Recovered:
+  Dim invalid As stdRuntime, status As Long
+  On Error Resume Next
+  With stdRuntime.Try
+    Err.Raise 111
+    marker = 6
+  End With
+  Err.Raise 222
+  status = Err.Number
+  On Error GoTo 0
+  AssertEqual marker, 5, "inline overrides Resume Next"
+  AssertEqual stdRuntime.ErrorNumber, 111, "caught with Resume Next"
+  AssertEqual status, 222, "restored Resume Next"
+  On Error Resume Next
+  Set invalid = stdRuntime.Try()
+  status = Err.Number
+  On Error GoTo 0
+  AssertEqual status, 5, "reject Try outside With"
+End Sub
+
+Private Sub TestNestedWithRejected()
+  Dim entered As Boolean
+  On Error GoTo Rejected
+  With stdRuntime.Try
+    With New Collection
+      entered = True
+      Err.Raise 123
+    End With
+  End With
+  On Error GoTo 0
+  Err.Raise 5, , "Expected nested ordinary With to be rejected"
+Rejected:
+  AssertEqual Err.Number, 5, "reject ordinary With"
+  AssertEqual entered, False, "reject before entering Try"
+End Sub
+
+Private Sub TestJumpToLine()
+  Dim marker As Long, site As Long, status As Long
+  site = stdRuntime.CurrentLine
+  stdRuntime.JumpToLine stdRuntime.CurrentLine + 2
+  marker = 10
+  AssertEqual stdRuntime.CurrentLine, site + 3, "jump destination"
+  AssertEqual marker, 0, "skipped assignment"
+  stdRuntime.JumpToLine stdRuntime.CurrentLine + 3
+  marker = marker + 1
+  Debug.Print "Skipped"
+  AssertEqual marker, 0, "skipped two statements"
+  On Error Resume Next
+  stdRuntime.JumpToLine site
+  status = Err.Number
+  On Error GoTo 0
+  AssertEqual status, 5, "reject backward jump"
+  On Error Resume Next
+  stdRuntime.JumpToLine 2147483647
+  status = Err.Number
+  On Error GoTo 0
+  AssertEqual status, 5, "reject other procedures"
+  On Error Resume Next
+  stdRuntime.JumpToLine stdRuntime.CurrentLine + 2
+  If marker = 0 Then
+    status = Err.Number
+  End If
+  On Error GoTo 0
+  AssertEqual status, 5, "reject jump across branch"
+End Sub
+
+'Opt in only in a disposable project. Restoring property values still marks it modified.
+Public Sub TestProjectWrites()
+  Dim description As String, helpFile As String, context As Long, args As String, status As Long
+  description = stdRuntime.ProjectDescription
+  helpFile = stdRuntime.ProjectHelpFile
+  context = stdRuntime.ProjectHelpContextID
+  args = stdRuntime.ConditionalCompilationArguments
+  On Error GoTo Failed
+  stdRuntime.ProjectDescription = "Runtime project"
+  stdRuntime.ProjectHelpFile = "runtime.chm"
+  stdRuntime.ProjectHelpContextID = 123
+  stdRuntime.ConditionalCompilationArguments = "RuntimeFlag=17:OtherFlag=-1"
+  AssertEqual stdRuntime.ProjectDescription, "Runtime project", "project description"
+  AssertEqual stdRuntime.ProjectHelpFile, "runtime.chm", "project help"
+  AssertEqual stdRuntime.ProjectHelpContextID, 123, "project context"
+  AssertEqual Replace(stdRuntime.ConditionalCompilationArguments, " ", ""), "RuntimeFlag=17:OtherFlag=-1", "compiler arguments"
+  On Error Resume Next
+  stdRuntime.ConditionalCompilationArguments = "BAD NAME? = 5"
+  status = Err.Number
+  On Error GoTo Failed
+  AssertEqual status, vbObjectError + 2101, "invalid compiler arguments"
+  AssertEqual Replace(stdRuntime.ConditionalCompilationArguments, " ", ""), "RuntimeFlag=17:OtherFlag=-1", "unchanged after invalid input"
+  stdRuntime.ConditionalCompilationArguments = vbNullString
+  AssertEqual stdRuntime.ConditionalCompilationArguments, "", "cleared compiler arguments"
+  Dim failure As Long, message As String
+Restore:
+  On Error Resume Next
+  stdRuntime.ProjectDescription = description
+  stdRuntime.ProjectHelpFile = helpFile
+  stdRuntime.ProjectHelpContextID = context
+  stdRuntime.ConditionalCompilationArguments = args
+  On Error GoTo 0
+  AssertEqual stdRuntime.ProjectDescription, description, "restored description"
+  AssertEqual stdRuntime.ProjectHelpFile, helpFile, "restored help"
+  AssertEqual stdRuntime.ProjectHelpContextID, context, "restored context"
+  AssertEqual stdRuntime.ConditionalCompilationArguments, args, "restored arguments"
+  If failure <> 0 Then Err.Raise failure, "TestProjectWrites", message
+  Exit Sub
+Failed:
+  failure = Err.Number
+  message = Err.Description
+  Resume Restore
+End Sub
+
+Private Sub TestRuntimeTry()
+  Dim task As New stdRuntimeTestHelper, failed As stdRuntime
+  task.ShouldFail = True
+  Set failed = stdRuntime.Try(task)
+  AssertEqual failed.Catch, True, "caught"
+  AssertEqual failed.ErrorNumber, 1234, "captured number"
+  AssertEqual failed.ErrorSource, "RuntimeTest", "captured source"
+  AssertEqual failed.ErrorDescription, "callback failure", "captured description"
+  task.ShouldFail = False
+  With stdRuntime.Try(task)
+    AssertEqual .Catch, False, "successful callback"
+    AssertEqual .ErrorNumber, 0, "clean outcome"
+  End With
+  AssertEqual failed.ErrorNumber, 1234, "retained outcome"
+  AssertEqual task.Runs, 2, "callback executed once per attempt"
+End Sub
+
+Public Function CountEvaluation(ByVal text As String) As String
+  LineMarker = LineMarker + 1
+  CountEvaluation = text
+End Function
+
+Private Sub TestLineValues()
+  Dim runtime As New stdRuntime, values As Variant, obj As Object
+  AssertEqual stdRuntime.EbExecuteLine("1+1"), 2, "arithmetic"
+  AssertEqual runtime.EbExecuteLine("UCase$(""abc"")"), "ABC", "string on explicit instance"
+  AssertEqual IsEmpty(stdRuntime.EbExecuteLine("Empty")), True, "empty value"
+  AssertEqual IsNull(stdRuntime.EbExecuteLine("Null")), True, "null value"
+  AssertEqual IsNull(stdRuntime.EbExecuteLine("Debug.Print 1+1")), True, "print statement"
+  values = stdRuntime.EbExecuteLine("Array(42, 43)")
+  AssertEqual values(0), 42, "array result"
+  LineMarker = 0
+  Const expr As String = "stdRuntimeTests.CountEvaluation(""a=b"")"
+  AssertEqual IsNull(stdRuntime.EbExecuteLine(expr, True)), True, "expression check"
+  AssertEqual LineMarker, 0, "check did not execute"
+  AssertEqual stdRuntime.EbExecuteLine(expr), "a=b", "equals sign in argument"
+  AssertEqual LineMarker, 1, "single evaluation"
+  Dim oversized As String
+  oversized = "stdRuntimeTests.CountEvaluation(""" & String$(975, "a") & """)"
+  ExpectLineError oversized, 5
+  AssertEqual LineMarker, 1, "oversized expression did not run as a statement"
+  AssertEqual IsNull(stdRuntime.EbExecuteLine("Call " & oversized, True)), True, "long explicit statement"
+  AssertEqual stdRuntime.EbExecuteLine("(stdRuntimeTests.LineMarker = 1)"), True, "comparison"
+  If Application.Name = "Microsoft Excel" Then
+    Set obj = stdRuntime.EbExecuteLine("ThisWorkbook")
+    AssertEqual TypeName(obj), "Workbook", "workbook object"
+    AssertEqual stdRuntime.EbExecuteLine("ThisWorkbook").Name, obj.Name, "chained member"
+    AssertEqual IsNull(stdRuntime.EbExecuteLine("Debug.Print ThisWorkbook.Name")), True, "print workbook name"
+    Set obj = stdRuntime.EbExecuteLine("ThisWorkbook.Worksheets(1).Range(""A1"")")
+    AssertEqual TypeName(obj), "Range", "object with default property"
+  End If
+End Sub
+
+Private Sub TestEbExecuteLine()
+  AssertEqual stdRuntime.EbMode, EbRun, "running macro"
+  Dim first As stdRuntimeTestHelper, second As Object, runtime As New stdRuntime
+  Set first = stdRuntime.EbExecuteLine("new stdRuntimeTestHelper")
+  AssertEqual TypeName(first), "stdRuntimeTestHelper", "private project class"
+  Set second = runtime.EbExecuteLine(vbTab & "NeW  stdRuntimeTestHelper ")
+  AssertEqual first Is second, False, "fresh instances"
+  AssertEqual TypeName(second), "stdRuntimeTestHelper", "explicit runtime instance"
+  LineMarker = 0
+  AssertEqual IsNull(stdRuntime.EbExecuteLine("stdRuntimeTests.LineMarker = 42", checkOnly:=True)), True, "check-only result"
+  AssertEqual LineMarker, 0, "check-only statement"
+  AssertEqual IsNull(stdRuntime.EbExecuteLine("New stdRuntimeTestHelper", True)), True, "check-only New"
+  AssertEqual IsNull(stdRuntime.EbExecuteLine("stdRuntimeTests.LineMarker = 37")), True, "statement result"
+  AssertEqual LineMarker, 37, "statement side effect"
+  ExpectLineError " ", 5
+  ExpectLineError "New ", 5
+  ExpectLineError String$(1024, "a"), 5
+  ExpectLineError "New stdRuntimeTestHelper: stdRuntimeTests.LineMarker = 0", 5
+  ExpectLineError "New stdRuntimeTestHelper" & vbNullChar, 5
+  ExpectLineError "New stdRuntimeTestHelper" & vbCrLf, 5
+  ExpectLineError "New MissingRuntimeTestClass", vbObjectError + 2101
+  AssertEqual LineMarker, 37, "rejected code"
+  Call stdRuntime.EbExecuteLine("stdRuntimeTests.TryNestedLine")
+  AssertEqual LineMarker, 5, "nested execution rejected"
+  Set second = stdRuntime.EbExecuteLine("New Collection")
+  second.Add "ok"
+  AssertEqual second(1), "ok", "usable object after failure"
+  AssertEqual stdRuntime.EbMode, 1, "still running"
+End Sub
+
+'Handle the error here because the Immediate window runs on a separate call stack.
+Public Sub TryNestedLine()
+  On Error Resume Next
+  Call stdRuntime.EbExecuteLine("New Collection")
+  LineMarker = Err.Number
+End Sub
+
+Private Sub ExpectLineError(ByVal code As String, ByVal expected As Long)
+  Dim errorNumber As Long
+  On Error Resume Next
+  Call stdRuntime.EbExecuteLine(code)
+  errorNumber = Err.Number
+  On Error GoTo 0
+  AssertEqual errorNumber, expected, "rejected line"
+End Sub
 
 'This entry point runs with supplied snapshots even on an unsupported VBE build.
 Public Function FormatStrTests() As String

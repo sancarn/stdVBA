@@ -33,6 +33,212 @@ and function return variables are included. Module globals and instance members
 are excluded. Enumeration order is unspecified. Duplicate compiler definitions
 for an identical class-function return value are collapsed into one row.
 
+## Running statements and evaluating expressions
+
+`EbExecuteLine(code, checkOnly:=False)` returns a Variant. In Excel's Immediate
+window, try these lines individually.
+
+```vb
+?stdRuntime.EbExecuteLine("1+1")
+?stdRuntime.EbExecuteLine("ThisWorkbook").Name
+Call stdRuntime.EbExecuteLine("Debug.Print ThisWorkbook.Name")
+Call stdRuntime.EbExecuteLine("Debug.Print 1+1")
+```
+
+The first pair returns a number and a workbook object respectively. Each
+`Debug.Print` statement writes its own output and returns `Null`. A check-only
+call also returns `Null`. Expression results retain their VBA type, including
+objects with default properties, arrays, `Empty`, `Nothing` and `Null`.
+A `Null` result alone cannot distinguish a statement from a null expression.
+
+```vb
+Dim o As Object, values As Variant
+Set o = stdRuntime.EbExecuteLine("New Class1")
+values = stdRuntime.EbExecuteLine("Array(1, 2, 3)")
+Debug.Print values(1)                    '2
+Debug.Print stdRuntime.EbMode = EbRun    'True
+Call stdRuntime.EbExecuteLine("Debug.Print 42", checkOnly:=True)
+```
+
+The engine resolves names in the project containing `stdRuntime`. Caller locals
+are out of scope. A valid assignment takes precedence over an equality test.
+Use parentheses for comparisons, for example `"(Module1.counter = 1)"`.
+Checks compile the line without evaluating it. A successful check cannot
+predict a run-time failure.
+
+**Pass only trusted VBA.** Statements and expressions run with the host's
+permissions. Handle errors inside called procedures and class initializers.
+Unhandled errors can open a VBE dialog even if the caller uses `On Error`.
+The wrapper rejects nested calls, empty or multiline input, embedded NULs
+and lossy ANSI conversion with error 5. Use a simple ASCII name after `New`.
+The 1,023-byte ANSI limit includes the generated expression wrapper. Recognized
+assignments and explicit `Call` and `Debug.Print` statements can use the full
+line length. Oversized ambiguous calls raise error 5 before execution.
+Nonzero engine status raises `vbObjectError + 2101` with the status in the message.
+
+The read-only `EbMode` property returns `EEbMode` using the engine's numbering.
+`EbDesign = 0`, `EbRun = 1` and `EbBreak = 2` differ from the VBIDE constants.
+Calling it from a running macro normally reports `EbRun`. It does not switch
+modes or monitor another project.
+
+## Creating classes and inspecting a project
+
+For an ordinary private class module in the same project, `TipCreateInstance`
+accepts its name directly. It resolves and compiles the module, checks the
+runtime metadata, and creates an instance without constructing a VBA statement.
+The initializer runs on each call. Use trusted classes with simple ASCII names.
+The experimental guard accepts only the observed private class flags
+(`&H402`). Document modules, standard modules and forms are unsupported.
+
+```vb
+Dim instance As Object, row As Variant, i As Long
+Set instance = stdRuntime.TipCreateInstance("Class1")
+Debug.Print stdRuntime.EbGetVersion, stdRuntime.TipGetProjName
+For i = 0 To stdRuntime.TipGetModuleCount - 1
+  row = stdRuntime.TipGetModule(i)
+  Debug.Print row(0), row(1), row(2), row(3)
+Next
+row = stdRuntime.TipGetModuleOfName("Class1")
+```
+
+Each row contains the name, description, raw flags and modified flag. The
+index is zero-based in the engine's filtered module list. It can include host
+modules. `TipIsValidModuleName` checks project-level conflicts. It cannot
+guarantee that a proposed name satisfies every editor rule.
+
+The [native function inventory](stdRuntime-native.md) covers version and
+debugger queries, project metadata, error conversion and the VBA6 names that
+remain unimplemented.
+
+## Editing project properties
+
+These properties refer to the project containing `stdRuntime`, independently of
+the selected editor window. Use an unlocked project and save a copy first.
+
+```vb
+Debug.Print stdRuntime.ProjectDescription
+stdRuntime.ProjectDescription = "Quarterly reports"
+stdRuntime.ProjectHelpFile = "Reports.chm"
+stdRuntime.ProjectHelpContextID = 123
+Debug.Print stdRuntime.ConditionalCompilationArguments
+stdRuntime.ConditionalCompilationArguments = "TraceMode=1:Revision=17"
+```
+
+Each write marks the project modified. Save the document to persist it.
+The last assignment **replaces all project constants**. Use an empty string
+to clear them. The engine parses the [project constant syntax](https://learn.microsoft.com/en-us/office/vba/language/reference/user-interface-help/project-properties-dialog-box)
+and can normalize spacing. Invalid syntax raised an error and left the old
+arguments intact in testing. No reset or forced recompile runs in a setter.
+In Excel the property changed immediately, while an already compiled `#If`
+continued using the original branch. After saving and reopening the test
+workbook, all four values persisted and the new branch ran.
+
+## Error sites and call stacks without line labels
+
+```vb
+Sub Example()
+  On Error GoTo Failed
+  Err.Raise 11, "Example", "Test failure"
+  Exit Sub
+Failed:
+  Dim frame As Variant
+  Debug.Print Err.Number, Err.Description, stdRuntime.ErrorLine
+  For Each frame In stdRuntime.GetCallStack()
+    Debug.Print frame(0), frame(1), frame(2), frame(3)
+  Next
+End Sub
+```
+
+`ErrorLine` reads the statement saved by the caller's active `On Error GoTo`
+handler. Read it before `Resume` or leaving the procedure. It returns zero
+without a saved site, including ordinary `On Error Resume Next` handling.
+It does not add labels or change `Erl`. When an error propagates, the handling
+frame identifies the call site. Frames already unwound cannot be recovered.
+
+Each stack row holds the module name, procedure name, current line and saved
+error line. The first row is the direct caller. Line numbers start at one
+in the engine's module line table. They matched the editor in the tested
+procedures. Hidden attributes in exported files, continuations and conditional
+compilation can make comparisons with text file lines misleading.
+
+## Skipping a statement without a label
+
+```vb
+Sub SkipStop()
+  stdRuntime.JumpToLine stdRuntime.CurrentLine + 2
+  Stop
+  Debug.Print "Yay!"
+End Sub
+```
+
+`CurrentLine` uses the same one-based module lines as `GetCallStack`.
+`JumpToLine` accepts a forward destination in the same procedure. Call it
+directly on its own line. The destination must have code at a statement
+boundary. Blank lines count toward the line number. The intervening code
+must use only recognized simple operations such as `Stop`, local Long
+assignments, integer addition or printing a string literal. A backward jump,
+a skipped branch or an unsupported instruction raises error 5.
+
+## Catching an inline error
+
+```vb
+Sub ExampleTry()
+  With stdRuntime.Try
+    Err.Raise 123, "Example", "Something failed"
+    Debug.Print "Skipped"
+  End With
+  If stdRuntime.Catch Then
+    Debug.Print stdRuntime.ErrorNumber, stdRuntime.ErrorSource
+    Debug.Print stdRuntime.ErrorDescription, stdRuntime.CaughtLine
+  End If
+End Sub
+```
+
+The first error transfers control to the matching `End With`. The temporary
+object restores the previous handler and stores the result on the instance
+that received `Try`. Read it immediately after the block. The next block on
+that instance clears the previous result. Nested inline blocks using the same compiled opening can each handle an
+error. Ordinary nested object `With` blocks are rejected before entry because
+a jump to the outer cleanup could skip the inner object's release. A successful outer block clears the inner result. `CaughtLine` is the
+line in the handling procedure, including the call site for a propagated error.
+`ErrorLine` returns zero again once the block has handled the error.
+
+**Inline Try and JumpToLine edit a live VBA execution frame.** Both are
+experimental and restricted to the verified Windows x64 VBE7 7.01.1164
+binary in run mode. Use a disposable document and Break on Unhandled Errors.
+Keep the opening and closing statements on separate lines. Do not replace
+the handler inside the block, jump out, retain the temporary, edit the code
+while it runs, or enter from an active error handler. Avoid breakpoints,
+stepping and reentrant calls. Unsupported frame shapes can crash Office.
+
+## Catching a callback error
+
+`Try(task)` uses ordinary VBA and needs no native profile. Pass an object with a
+public zero-argument `Run` method. A bound callback also works. For example,
+put this method in a class module called `MyTask`.
+
+```vb
+Public Sub Run()
+  Err.Raise 1234, "MyTask", "Example failure"
+End Sub
+```
+
+Then run this code in a procedure.
+
+```vb
+Dim task As New MyTask
+With stdRuntime.Try(task)
+  If .Catch Then Debug.Print .ErrorNumber, .ErrorSource, .ErrorDescription
+End With
+```
+
+Each attempt returns a separate outcome. The callback's return value is
+discarded. Only the call to `task.Run` is inside the handler. The `With` body
+runs afterwards. A failure in that body propagates according to the calling
+procedure's own [On Error statement](https://learn.microsoft.com/en-us/office/vba/language/reference/user-interface-help/on-error-statement).
+For portable inline recovery, use a local handler and an existing
+[Resume target](https://learn.microsoft.com/en-us/office/vba/language/reference/user-interface-help/resume-statement).
+
 ## String interpolation
 
 ```vb
@@ -172,7 +378,45 @@ a security or integrity guarantee. An Office update can make this prototype
 reject the new DLL. Do not remove the check or reuse its internal addresses for
 a different DLL.
 
-The implementation follows this path:
+### Native line execution
+
+Neither function is exported by name on 7.01.1164. The class resolves each
+address relative to the loaded VBE7 base after checking the binary profile.
+
+| Windows x64 VBE7 | `EbExecuteLine` RVA | `EbMode` RVA |
+| --- | --- | --- |
+| 7.01.1158 | `0xF000C` | `0xFD264` |
+| 7.01.1164 | `0xF0118` | `0xFD3DC` |
+
+On 7.01.1164, `CVbeProject::ExecuteLine` passes a wide string pointer, the
+project handle and two zero Longs. The wrapper follows its own live frame to
+`ExecProj` and reads the borrowed project handle at offset 16. The native call
+returns a status. The wrapper uses the fourth argument for compile-only
+checks to distinguish expressions from statements. It runs the selected
+form once. For an expression it calls `stdRuntime.protLineResult(expression)`
+in the Immediate engine and saves the Variant in a one-element array. This
+keeps object identity and distinguishes a returned `Empty` from no callback.
+The temporary result is cleared on success and failure.
+
+`ErrorLine` and `GetCallStack` use the same procedure metadata as `GetVars`.
+The frame carries separate addresses for the current statement and the
+exception site. A bounded walk of the procedure's opcode line descriptors
+maps these addresses to module line numbers. Reading these properties leaves
+the caller unchanged.
+
+The two frame editing operations also check the caller's compiled statement
+and direct call instruction. `JumpToLine` walks whole statements up to the
+requested line and adjusts the saved return position for that call. Inline
+`Try` finds the compiled cleanup for the same hidden With variable, temporarily
+sets the caller's error target to that statement and restores the previous
+target on release. It consumes the saved fault site on recovery. Neither
+operation patches VBE7 code or installs an application-wide hook.
+
+These calls were tested in Word and Excel 16.0 x64 on 7.01.1164. The 7.01.1158
+addresses were matched to public symbols only. Design and break mode were
+not exercised live.
+
+### Local variable inspection
 
 1. Read the current thread pointer from `VBA.Err`, then capture the execution
    frame head directly inside `GetVars`. Capturing inside a VBA helper would
@@ -199,7 +443,7 @@ addresses to `DispCallFunc`; their original wrappers can be by-reference.
 
 Checked reads and the build guard reduce accidental misuse, but undocumented
 native calls can still crash a host for an untested frame shape. This remains
-experimental. Immediate-window evaluation frames, suspended debugger frames,
+experimental. Stack inspection of Immediate window frames, suspended debugger frames,
 cross-project calls, protected/compiled projects, Mac, and 32-bit hosts are not
 validated. Use a disposable document for further investigation.
 
@@ -209,10 +453,10 @@ Import `tests/stdRuntimeTestHelper.cls` and
 `tests/stdRuntimeTests.bas` alongside the class. Use **Break on Unhandled Errors**
 for the expected-error checks. Run `FormatStrTests` to test interpolation with
 supplied snapshots on any build. On a supported build, run `RuntimeTests` to
-also check live caller lookup at both stack depths. A successful result reports
+also check live caller lookup at both stack depths. On 7.01.1164 the result includes
 
 ```text
-PASS: example, scalars (10 captures), recursion, parameters, empty procedure, class caller, constants, interpolation, expansion
+PASS: example, scalars (10 captures), recursion, parameters, empty procedure, class caller, constants, interpolation, expansion, mode, line execution, metadata, error lines, callbacks, inline Try, forward jumps
 ```
 
 The suite asserts the A1/A2 values, scalar formatting, ByVal/ByRef parameters,
@@ -221,7 +465,18 @@ constant values, and snapshots retained after their caller returns. It also
 checks nested records, array fields, arrays of records and objects, ByRef
 multidimensional arrays, Variant arrays, object identity and lifetime, and
 recovery after exceeding the row limit. Scalar coverage includes fixed strings,
-Date, Decimal and Error Variants.
+Date, Decimal and Error Variants. Line execution tests check the running mode,
+distinct private class instances, statement side effects, malformed input,
+nested calls and recovery after a missing class. Tests also cover single
+evaluation, a check-only assignment, scalar and array results, Excel workbook
+and Range references, direct class creation, module enumeration, independent
+callback outcomes, and the saved fault line before and after Resume.
+
+On 7.01.1164 the suite also exercises nested inline handlers, restoration of
+`On Error GoTo` and `On Error Resume Next`, successful jumps and rejected
+destinations. The separate `TestProjectWrites` check changes project settings
+and restores their original values. Run it only in a disposable project
+because the project remains marked as modified.
 
 `RuntimeProbe` returns a human-readable two-frame dump. `TestInvalidIndex` is a
 separate expected-error test: select **Break on Unhandled Errors** in the VBE
