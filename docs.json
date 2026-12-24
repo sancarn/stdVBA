@@ -3710,6 +3710,101 @@
     "implements": []
   },
   {
+    "aiDate": "2026-12-24",
+    "aiDescription": "Codex wrote the COM adapters, callback contracts and lifetime management.",
+    "name": "stdCOMBridge",
+    "fileName": "stdCOMBridge.bas",
+    "description": "Expose a VBA handler through an independent IEnumVARIANT or IDispatch pointer on Windows x64.",
+    "remarks": [
+      "Experimental. Keep every reference on the VBA thread and release it before project reset or unload.",
+      "AddressOf requires a standard module. No startup code, type library registration or VBOM access is needed."
+    ],
+    "examples": [],
+    "devNotes": [],
+    "todos": [],
+    "requires": [],
+    "methods": [
+      {
+        "name": "CreateEnumerator",
+        "description": "Create a fresh zero-based cursor for a NewEnum property with VB_UserMemId = -4.",
+        "remarks": [],
+        "examples": [
+          "Set NewEnum = stdCOMBridge.CreateEnumerator(Me)"
+        ],
+        "params": [
+          {
+            "name": "handler",
+            "type": "Object",
+            "description": "Provides Public Function EnumNext(ByVal index As Long, ByRef item As Variant) As Boolean.",
+            "optional": false,
+            "defaultValue": null,
+            "paramArray": false,
+            "referenceType": "ByVal"
+          }
+        ],
+        "returns": {
+          "type": "IUnknown",
+          "description": "A cursor implementing IEnumVARIANT. False from EnumNext ends the sequence."
+        },
+        "deprecation": {
+          "status": false,
+          "message": ""
+        },
+        "isDefaultMember": false,
+        "devNotes": [],
+        "todos": [],
+        "isProtected": false,
+        "throws": [],
+        "requires": [],
+        "isStatic": false
+      },
+      {
+        "name": "CreateDispatch",
+        "description": "Create a late-bound object with member names and behavior supplied by a VBA class.",
+        "remarks": [],
+        "examples": [
+          "Set proxy = stdCOMBridge.CreateDispatch(Me, enumerable:=True)"
+        ],
+        "params": [
+          {
+            "name": "handler",
+            "type": "Object",
+            "description": "Provides DispatchGetID(name) and DispatchInvoke(id, flags, args, result). See docs/stdCOMBridge.md.",
+            "optional": false,
+            "defaultValue": null,
+            "paramArray": false,
+            "referenceType": "ByVal"
+          },
+          {
+            "name": "enumerable",
+            "type": "Boolean",
+            "description": "If True, reserve DISPID -4 for a fresh cursor over handler.EnumNext on each For Each.",
+            "optional": true,
+            "defaultValue": "False",
+            "paramArray": false,
+            "referenceType": "ByVal"
+          }
+        ],
+        "returns": {
+          "type": "Object",
+          "description": "An independent IDispatch object holding a strong reference to handler."
+        },
+        "deprecation": {
+          "status": false,
+          "message": ""
+        },
+        "isDefaultMember": false,
+        "devNotes": [],
+        "todos": [],
+        "isProtected": false,
+        "throws": [],
+        "requires": [],
+        "isStatic": false
+      }
+    ],
+    "properties": []
+  },
+  {
     "ai": "AI:W",
     "aiDate": "2026-03-23",
     "aiDescription": "AI was used to remove an invalid RunEx error-handler line (#154). Later Codex work documented calling conventions and added tests without rewriting the original callback implementation.",

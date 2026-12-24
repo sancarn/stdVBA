@@ -44,6 +44,26 @@
       "result": "assertions"
     },
     {
+      "id": "stdCOMBridge",
+      "kind": "vba",
+      "files": [
+        "src/stdCOMBridge.bas",
+        "tests/stdCOMBridgeExample.cls",
+        "tests/stdCOMBridgeFixture.cls",
+        "tests/stdCOMBridgeTests.bas"
+      ],
+      "cases": {
+        "testAll": "stdCOMBridgeTests.testAll"
+      },
+      "hosts": [
+        "Excel",
+        "Word"
+      ],
+      "default": false,
+      "result": "assertions",
+      "requirements": "experimental Windows x64 COM callbacks"
+    },
+    {
       "id": "stdCallback",
       "kind": "vba",
       "files": [
