@@ -14568,7 +14568,7 @@
   {
     "ai": "AI:X",
     "aiDate": "2026-10-25",
-    "aiDescription": "Codex implemented runtime inspection, aggregate expansion, object capture, string interpolation, mode inspection, line execution, diagnostics including native label lookup, callback and inline error handling, forward and conditional backward jumps and project properties.",
+    "aiDescription": "Codex implemented runtime inspection, aggregate expansion, object capture, string interpolation, mode inspection, line execution, diagnostics including native label lookup, callback and inline error handling, forward and conditional backward jumps, project properties and the read-only RTTI probe.",
     "name": "stdRuntime",
     "fileName": "stdRuntime.cls",
     "description": "Inspect caller locals, interpolate strings, inspect errors, edit project properties, handle errors, skip statements, create classes and run VBA lines. Native calls require a verified Windows x64 VBE7 build (7.01.1158 or 7.01.1164).",

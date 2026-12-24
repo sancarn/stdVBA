@@ -516,6 +516,39 @@ experimental. Stack inspection of Immediate window frames, suspended debugger fr
 cross-project calls, protected/compiled projects, Mac, and 32-bit hosts are not
 validated. Use a disposable document for further investigation.
 
+## Experimental RTTI discovery
+
+In a disposable Windows x64 Office project, import the class and test modules
+listed below. In the Immediate window run `Debug.Print stdRuntimeTests.RuntimeRttiProbe()`
+to list candidate RVAs in hex. This works independently of the build allowlist.
+A zero means the path did not resolve. An unsupported PE layout fails the probe.
+
+The project-local `stdRuntime.protProbeRTTI()` returns a collection keyed by
+`ERuntimeProc` name. Each row contains the name, candidate RVA and a comparison
+RVA (zero by default). Passing `True` loads the verified profile **after**
+discovery and requires a supported build. `RuntimeRttiTests()` checks both
+modes and reports every missing or mismatched entry.
+
+The probe copies four sections of the loaded VBE7 image. It finds an MSVC
+type descriptor in `.data`, follows its complete object locator in `.rdata`
+and selects a vtable by subobject offset. Two entries are vtables and one
+is a virtual method. For the other 58, the probe uses the x64 function
+table in `.pdata` to bound each caller in `.text`. It matches bytes around
+a direct call or tail jump, decodes the signed relative displacement and
+checks the destination prefix. Some paths follow three calls. Multiple
+matches must lead to the same destination.
+
+For example, slot 8 of `LOCAL_ITEMDATA` leads to the Locals window code
+that calls `GetNamedLocals`. Slot 9 of the primary `CVbeProject` vtable
+leads to a wrapper that calls `EbExecuteLine`. The probe reads no PDB,
+downloads nothing and never installs or calls its candidates.
+
+On 7.01.1164, all 61 entries matched the existing profile in Word and Excel
+16.0 x64. The signatures were derived on that build. Other builds may
+change vtable slots, instructions or structure layouts. Even a complete
+set of candidates cannot establish ABI compatibility. The existing build
+guard remains in force for every native operation.
+
 ## Tests
 
 Import `tests/stdRuntimeTestHelper.cls` and

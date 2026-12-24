@@ -10,7 +10,7 @@ Attribute VB_Exposed = False
 '@module
 '@ai AI:X
 '@aidate 2026-10-25
-'@aidesc Codex implemented runtime inspection, aggregate expansion, object capture, string interpolation, mode inspection, line execution, diagnostics including native label lookup, callback and inline error handling, forward and conditional backward jumps and project properties.
+'@aidesc Codex implemented runtime inspection, aggregate expansion, object capture, string interpolation, mode inspection, line execution, diagnostics including native label lookup, callback and inline error handling, forward and conditional backward jumps, project properties and the read-only RTTI probe.
 '@description Inspect caller locals, interpolate strings, inspect errors, edit project properties, handle errors, skip statements, create classes and run VBA lines. Native calls require a verified Windows x64 VBE7 build (7.01.1158 or 7.01.1164).
 
 Option Explicit
@@ -38,6 +38,20 @@ Private Declare PtrSafe Function DispCallFunc Lib "oleaut32" (ByVal instance As 
 
 Private Declare PtrSafe Function VariantCopyInd Lib "oleaut32" (ByRef target As Variant, ByVal source As LongPtr) As Long
 Private Declare PtrSafe Sub WriteSlot Lib "kernel32" Alias "RtlMoveMemory" (ByVal address As LongPtr, ByRef value As LongPtr, ByVal size As LongPtr)
+
+'The RTTI probe searches copies of the loaded image and never calls its candidates.
+Private Type TRttiSection
+  Rva As Long
+  Bytes As String
+End Type
+
+Private Type TRttiImage
+  ImageBase As LongPtr
+  Code As TRttiSection
+  Constants As TRttiSection
+  Descriptors As TRttiSection
+  Functions As TRttiSection
+End Type
 
 Private Type TLines
   Source As LongPtr
@@ -1596,6 +1610,341 @@ Failed:
   If live Then Call Native(ProcValueTypeClear, vbEmpty, VarPtr(element(0)))
   Err.Raise errorNumber, "stdRuntime.GetVars", errorText
 End Sub
+
+'Discover candidate RVAs in the loaded x64 VBE7 image without invoking them.
+'@protected
+'@param compareProfile - Include the verified profile for comparison after discovery. Requires a supported build. Default False.
+'@returns - Collection keyed by ERuntimeProc name. Each row is Array(name, candidateRva, profileRva). Zero means unresolved or comparison disabled.
+'@remark Experimental. Matching code does not establish calling conventions or runtime structure layouts.
+Friend Function protProbeRTTI(Optional ByVal compareProfile As Boolean = False) As Collection
+  Dim img As TRttiImage, found(0 To ProcCount - 1) As Long
+  ReadRttiImage img
+  ResolveRttiEntries img, found
+
+  Dim names() As String
+  names = Split( _
+    "ProcMemidOfRtmi ProcGetTypeMembers ProcFunctionDefinition ProcGetExpressionManager ProcGetNamedLocals " & _
+    "ProcVariableDefinition ProcNameHandle ProcNameString ProcValueTypeInit ProcValueTypeFromVariable " & _
+    "ProcVariableAddress ProcFormatType ProcFormatValue ProcValueTypeClear ProcFree " & _
+    "ProcKind ProcDeref ProcTypeInfo ProcArray ProcElementType " & _
+    "RecTypeVTable ProcInDescriptor ProcEbMode ProcEbExecuteLine ProcEbGetVersion " & _
+    "ProcIsVBAInitialized ProcEbGetStepMode ProcTipEberrOfHresult ProcEberrOfScode ProcTipIsProjCompiled " & _
+    "ProcTipIsWizard ProcTipGetDocOfProject ProcTipGetProjName ProcTipGetHelpContextOfProject ProcTipGetHelpFileOfProject " & _
+    "ProcTipIsProjModified ProcTipGetLcid ProcTipGetProjRefLibCount ProcTipGetReferencingProjCount ProcTipGetModuleCount " & _
+    "ProcTipGetModule ProcTipGetModuleName ProcEbGetModuleFlags ProcTipGetDocOfModule ProcTipIsModuleModified " & _
+    "ProcTipReleaseModule ProcTipGetModuleOfName ProcTipIsValidModuleName ProcGetSource ProcFirstLine " & _
+    "ProcBasicTypeVTable ProcTipCreateInstance ProcTipCompileModule ProcTipGetConstantValues ProcTipSetConstantValues " & _
+    "ProcTipSetDocOfProject ProcTipSetHelpFileOfProject ProcTipSetHelpContextOfProject ProcTipSetProjModified ProcProjectOfHandle " & _
+    "ProcProtection")
+  Dim rows As New Collection, i As Long, expected As Long
+  If compareProfile Then EnsureRuntime "protProbeRTTI"
+  For i = 0 To ProcCount - 1
+    If compareProfile Then expected = This.Offset(i)
+    rows.Add Array(names(i), found(i), expected), names(i)
+  Next
+  Set protProbeRTTI = rows
+End Function
+
+'Signatures describe x64 7.01.1164 call sites, never absolute addresses.
+'Each step is hex through E8/E9 | bytes after rel32 | destination prefix.
+'Separate steps with a semicolon. Slots are zero-based. The adjustment
+'selects the subobject by its Complete Object Locator offset.
+Private Sub ResolveRttiEntries(ByRef img As TRttiImage, ByRef found() As Long)
+  Dim table As Long
+
+  table = RttiTable(img, ".?AUFORMSCOLL@@", 0)
+  found(ProcTipCreateInstance) = RttiFollow(img, RttiSlot(img, table, 6), "488D55EF498BCFE8|488D4DEF|4055535657;488B899000000033D2E8|85C00F85|4C894C2420")
+
+  table = RttiTable(img, ".?AVBASIC_TYPEINFO@@", 0)
+  found(ProcBasicTypeVTable) = table
+
+  table = RttiTable(img, ".?AVBASIC_TYPEINFO@@", 16)
+  found(ProcFirstLine) = RttiFollow(img, RttiSlot(img, table, 28), "488B8C2490000000E8|89442440|4C894C2420;8B542434488B4C2450E8|89442440|8954241048")
+  found(ProcGetSource) = RttiFollow(img, RttiSlot(img, table, 34), "488D542428488BC8E8|89442420|4889542410;488B542448488B4C2428E8|89442420|4889542410")
+
+  table = RttiTable(img, ".?AVCOrpcDebugHandlers@@", 0)
+  found(ProcEbGetVersion) = RttiFollow(img, RttiSlot(img, table, 4), "488D4B14F30F7F4304E8|440FB71D|C701070000")
+
+  table = RttiTable(img, ".?AVCProjitemModule@@", 0)
+  found(ProcEbGetModuleFlags) = RttiFollow(img, RttiSlot(img, table, 13), "488B8B40010000488D542430E8|0FB75424|4889542410")
+  found(ProcTipEberrOfHresult) = RttiFollow(img, RttiSlot(img, table, 20), "BA070000008BC8E8|E9|B828000000;BA51C30000EB43E8|EBDEBAB8|894C240855")
+  found(ProcTipGetModuleName) = RttiFollow(img, RttiSlot(img, table, 21), "488B8E40010000488D5500E8|8BF885C0|4889542410")
+
+  table = RttiTable(img, ".?AVCVbaExtModule@@", 0)
+  found(ProcNameHandle) = RttiFollow(img, RttiSlot(img, table, 21), "4889442438488B4C2438E8|89442428|0FB751028B")
+
+  table = RttiTable(img, ".?AVCVbe@@", 8)
+  found(ProcIsVBAInitialized) = RttiFollow(img, RttiSlot(img, table, 3), "488BCB410FB7D2E8|4C8B1B49|48895C2408;0F8491000000E8|85C0756F|8B05")
+
+  table = RttiTable(img, ".?AVCVbeProcs@@", 0)
+  found(ProcTipReleaseModule) = RttiFollow(img, RttiSlot(img, table, 3), "8BF8498B0FE8|EB6DBA01|48894C2408")
+  found(ProcEbGetStepMode) = RttiFollow(img, RttiSlot(img, table, 9), "0F88B3000000E8|85C0741E|4055488BEC")
+  found(ProcProjectOfHandle) = RttiFollow(img, RttiSlot(img, table, 9), "488B4920488BF2E8|488BF848|48895C2408")
+  found(ProcTipGetModuleCount) = RttiFollow(img, RttiSlot(img, table, 12), "488BCB48894320E8|85C07504|4055535657;4C8D45400FB7D7E8|450FB7F7|4C89442418")
+
+  table = RttiTable(img, ".?AVCVbeProjItem@@", 0)
+  found(ProcTipIsModuleModified) = RttiFollow(img, RttiSlot(img, table, 6), "EB0EBA01000000E8|890333C0|4053B82000;742B488D542430E8|85C0740E|4889542410")
+  found(ProcTipGetProjRefLibCount) = RttiFollow(img, RttiSlot(img, table, 8), "488B52284533C0E8|488B4C24|4489442418;488BCF48897DB8E8|85C0740F|4C89442418")
+  found(ProcTipCompileModule) = RttiFollow(img, RttiSlot(img, table, 17), "7819488B4C2430E8|85C07409|48894C2408")
+
+  table = RttiTable(img, ".?AVCVbeProject@@", 0)
+  found(ProcTipGetProjName) = RttiFollow(img, RttiSlot(img, table, 3), "488B49784885C97416E8|85C07409|4889542410")
+  found(ProcTipIsProjModified) = RttiFollow(img, RttiSlot(img, table, 5), "488B4D78488BD7E8|85C07409|4889542410")
+  found(ProcEbExecuteLine) = RttiFollow(img, RttiSlot(img, table, 9), "4533C0488BC8E8|85C07409|44894C2420")
+  found(ProcTipGetReferencingProjCount) = RttiFollow(img, RttiSlot(img, table, 18), "488B4B78E8|488B4B70|48894C2408;488D542430488B4D10E8|89442434|4889542410")
+  found(ProcTipIsProjCompiled) = RttiFollow(img, RttiSlot(img, table, 25), "B857000780EB15E8|85C00F95|48894C2408")
+  found(ProcTipGetDocOfModule) = RttiFollow(img, RttiSlot(img, table, 31), "33D24883C428E9||4055415441;6644897C2420E8|4533E485|4055574154;488B4D30488D5510E8|8BD885C0|4889542410")
+
+  table = RttiTable(img, ".?AVCVbeProject@@", 8)
+  found(ProcTipIsWizard) = RttiFollow(img, RttiSlot(img, table, 12), "488B49704883C428E9||48894C2408")
+  found(ProcTipSetConstantValues) = RttiFollow(img, RttiSlot(img, table, 13), "741A488B4970E8|85C07409|4889542410")
+  found(ProcTipGetConstantValues) = RttiFollow(img, RttiSlot(img, table, 14), "EB1F488B4970E8|85C07409|4889542410")
+
+  table = RttiTable(img, ".?AVGEN_PROJECT@@", 0)
+  found(ProcNameString) = RttiFollow(img, RttiSlot(img, table, 11), "488B8C2480000000E8|89442440|4C894C2420;8B542430488B4D10E8|48894424|81FAFFFF00")
+
+  table = RttiTable(img, ".?AVGEN_PROJECT@@", 16)
+  'This method occupies a slot directly. Check its LCID store as well as its prologue.
+  Dim getLcid As Long
+  getLcid = RttiSlot(img, table, 5)
+  If InStrB(1, RttiBody(img, getLcid), RttiHex("488954241048894C240855488BEC488B442418C70009040000"), vbBinaryCompare) = 1 Then found(ProcTipGetLcid) = getLcid
+  found(ProcTipGetModule) = RttiFollow(img, RttiSlot(img, table, 14), "0FB7542458488BC8E8|89442420|4C894C2420")
+  found(ProcTipGetModuleOfName) = RttiFollow(img, RttiSlot(img, table, 15), "488B542458488BC8E8|89442420|4C894C2420")
+
+  'Slot 6 formats children. Slot 8 enumerates locals. Slot 10 leads to element storage.
+  table = RttiTable(img, ".?AVLOCAL_ITEMDATA@@", 0)
+  found(ProcValueTypeClear) = RttiFollow(img, RttiSlot(img, table, 5), "89442434488D4C2448E8|8B442434|48894C2408;4883EC20488B4C2430E8|4883C420|48894C2408")
+  found(ProcValueTypeInit) = RttiFollow(img, RttiSlot(img, table, 6), "488945F8488D4D88E8|48C74424|48894C2408")
+  found(ProcFormatType) = RttiFollow(img, RttiSlot(img, table, 6), "BA01000000488D4D88E8|89442430|4C894C2420")
+  found(ProcFormatValue) = RttiFollow(img, RttiSlot(img, table, 6), "488B542450488D4D88E8|89442430|44894C2420")
+  found(ProcKind) = RttiFollow(img, RttiSlot(img, table, 6), "E9A8000000488D4D88E8|89442448|48894C2408")
+  found(ProcTypeInfo) = RttiFollow(img, RttiSlot(img, table, 6), "33D2488D4D88E8|85C07407|44894C2420")
+  found(ProcArray) = RttiFollow(img, RttiSlot(img, table, 6), "488B542450488BC8E8|488B4D10|4889542410")
+  found(ProcDeref) = RttiFollow(img, RttiSlot(img, table, 7), "488B542458488D4C2460E8|4885C075|4889542410")
+  found(ProcMemidOfRtmi) = RttiFollow(img, RttiSlot(img, table, 8), "488BD1488B08E8|89442468|4C89442418")
+  found(ProcGetTypeMembers) = RttiFollow(img, RttiSlot(img, table, 8), "488D55B8488B4DA8E8|89442430|4889542410")
+  found(ProcFunctionDefinition) = RttiFollow(img, RttiSlot(img, table, 8), "8B542468488B4C2458E8|89442434|4489442418")
+  found(ProcGetExpressionManager) = RttiFollow(img, RttiSlot(img, table, 8), "488D55D0488B4DA8E8|89442430|4889542410")
+  found(ProcGetNamedLocals) = RttiFollow(img, RttiSlot(img, table, 8), "8B542434488B4DD0E8|89442430|4C894C2420")
+  found(ProcFree) = RttiFollow(img, RttiSlot(img, table, 8), "E9A0000000488B4C2450E8|48C74424|4883EC2848")
+  found(ProcValueTypeFromVariable) = RttiFollow(img, RttiSlot(img, table, 10), "8B542448488B4C2440E8|4883C430|4C894C2420;488B4510488B4850E8|89442440|4C894C2420;488B542460488B4C2428E8|48837D20|4489442418")
+  found(ProcVariableAddress) = RttiFollow(img, RttiSlot(img, table, 10), "8B542448488B4C2440E8|4883C430|4C894C2420;488B4510488B4850E8|89442440|4C894C2420;488B5520488B4C2460E8|488B4D38|4489442418")
+  found(ProcElementType) = RttiFollow(img, RttiSlot(img, table, 10), "8B542448488B4C2440E8|4883C430|4C894C2420;488B542448488BC8E8|89442440|4C89442418")
+  found(ProcInDescriptor) = RttiFollow(img, RttiSlot(img, table, 10), "8B542448488B4C2440E8|4883C430|4C894C2420;488D542458488B4D10E8|89442440|4889542410;E9C4000000488B4424704883C018488BC8E8|85C00F84|48894C2408")
+  found(ProcVariableDefinition) = RttiFollow(img, RttiSlot(img, table, 12), "8B542420488B4C2438E8|48894424|428D04024C")
+
+  table = RttiTable(img, ".?AVREC_TYPEINFO@@", 0)
+  found(RecTypeVTable) = table
+
+  table = RttiTable(img, ".?AVVBAErr@@", 0)
+  found(ProcEberrOfScode) = RttiFollow(img, RttiSlot(img, table, 8), "85D2791E8BCAE8|3DB80100|894C240855")
+
+  table = RttiTable(img, ".?AVVBProject@@", 0)
+  found(ProcTipGetHelpFileOfProject) = RttiFollow(img, RttiSlot(img, table, 9), "488BD3488BC8E8|F7D81BC0|4889542410")
+  found(ProcTipSetHelpFileOfProject) = RttiFollow(img, RttiSlot(img, table, 10), "498BD7488BC8E8|85C0740A|4889542410")
+  found(ProcTipGetHelpContextOfProject) = RttiFollow(img, RttiSlot(img, table, 11), "488BD3488BC8E8|F7D81BC0|4889542410")
+  found(ProcTipSetHelpContextOfProject) = RttiFollow(img, RttiSlot(img, table, 12), "8BD5488BC8E8|B9054000|8954241048")
+  found(ProcTipGetDocOfProject) = RttiFollow(img, RttiSlot(img, table, 13), "488BD3488BC8E8|F7D81BC0|4889542410")
+  found(ProcTipSetDocOfProject) = RttiFollow(img, RttiSlot(img, table, 14), "488BD5488BC8E8|B9054000|4889542410")
+  found(ProcEbMode) = RttiFollow(img, RttiSlot(img, table, 15), "482BE0488BDAE8|85C0741C|4055488BEC")
+  found(ProcTipIsValidModuleName) = RttiFollow(img, RttiSlot(img, table, 18), "C744242001000000E8|8BD8488B|4055565741;488B8E18010000498BD6E8|89450085|4889542410")
+  found(ProcProtection) = RttiFollow(img, RttiSlot(img, table, 21), "488B4950488BDAE8|33C985C0|83B9A80A00")
+  found(ProcTipSetProjModified) = RttiFollow(img, RttiSlot(img, table, 35), "EB120FBFD6E8|488BCFE8|48895C2410;488B8918010000E8|85DB0F85|8954241048")
+End Sub
+
+Private Sub ReadRttiImage(ByRef img As TRttiImage)
+  Dim pe As LongPtr, header As LongPtr, count As Long, i As Long, size As Long
+  Dim displacement As Long, optionalSize As Long, flags As Long, sectionName As String
+  img.ImageBase = GetModuleHandle(StrPtr("VBE7.DLL"))
+  If img.ImageBase = 0 Then GoTo Invalid
+  If (ReadLong(img.ImageBase) And &HFFFF&) <> &H5A4D Then GoTo Invalid
+  displacement = ReadLong(img.ImageBase + 60)
+  If displacement < 64 Or displacement > 1024 Then GoTo Invalid
+  pe = img.ImageBase + displacement
+  If ReadLong(pe) <> &H4550 Then GoTo Invalid
+  If (ReadLong(pe + 4) And &HFFFF&) <> &H8664& Then GoTo Invalid
+  count = ReadLong(pe + 6) And &HFFFF&
+  optionalSize = ReadLong(pe + 20) And &HFFFF&
+  If count < 1 Or count > 96 Or optionalSize < 144 Or optionalSize > 1024 Then GoTo Invalid
+  If (ReadLong(pe + 24) And &HFFFF&) <> &H20B Then GoTo Invalid
+  size = ReadLong(pe + 80)
+  If size < 4096 Or size > &H4000000 Then GoTo Invalid
+  header = pe + 24 + optionalSize
+  If header + 40 * count > img.ImageBase + 4096 Then GoTo Invalid
+  For i = 1 To count
+    sectionName = String$(4, vbNullChar)
+    Dim copied As LongPtr
+    If ReadProcessMemory(GetCurrentProcess(), header, ByVal StrPtr(sectionName), 8, copied) = 0 Or copied <> 8 Then GoTo Invalid
+    flags = ReadLong(header + 36)
+    Select Case StrConv(sectionName, vbUnicode)
+      Case ".text" & String$(3, vbNullChar)
+        If (flags And &H20000000) = 0 Then GoTo Invalid
+        ReadRttiSection img.Code, header, img.ImageBase, size
+      Case ".rdata" & String$(2, vbNullChar)
+        ReadRttiSection img.Constants, header, img.ImageBase, size
+      Case ".data" & String$(3, vbNullChar)
+        ReadRttiSection img.Descriptors, header, img.ImageBase, size
+      Case ".pdata" & String$(2, vbNullChar)
+        ReadRttiSection img.Functions, header, img.ImageBase, size
+    End Select
+    header = header + 40
+  Next
+  If img.Code.Rva = 0 Or img.Constants.Rva = 0 Or img.Descriptors.Rva = 0 Or img.Functions.Rva = 0 Then GoTo Invalid
+  'The exception directory may occupy only part of .pdata.
+  Dim directory As Long, length As Long
+  directory = ReadLong(pe + 160)
+  length = ReadLong(pe + 164)
+  With img.Functions
+    If directory < .Rva Or length < 12 Or length Mod 12 <> 0 Then GoTo Invalid
+    If directory - .Rva > LenB(.Bytes) - length Then GoTo Invalid
+    .Bytes = MidB$(.Bytes, directory - .Rva + 1, length)
+    .Rva = directory
+  End With
+  Exit Sub
+Invalid:
+  Err.Raise vbObjectError + 2100, "stdRuntime.protProbeRTTI", "Unsupported VBE7 image layout."
+End Sub
+
+Private Sub ReadRttiSection(ByRef section As TRttiSection, ByVal header As LongPtr, ByVal imageBase As LongPtr, ByVal size As Long)
+  Dim length As Long, copied As LongPtr
+  If section.Rva <> 0 Then GoTo Invalid
+  section.Rva = ReadLong(header + 12)
+  length = ReadLong(header + 8)
+  If section.Rva < 4096 Or section.Rva >= size Then GoTo Invalid
+  If length < 24 Or length > size - section.Rva Then GoTo Invalid
+  section.Bytes = String$((length + 1) \ 2, vbNullChar)
+  If ReadProcessMemory(GetCurrentProcess(), imageBase + section.Rva, ByVal StrPtr(section.Bytes), length, copied) = 0 Or copied <> length Then GoTo Invalid
+  If length Mod 2 Then section.Bytes = LeftB$(section.Bytes, length)
+  Exit Sub
+Invalid:
+  Err.Raise vbObjectError + 2100, "stdRuntime.protProbeRTTI", "Invalid or unreadable VBE7 section."
+End Sub
+
+'Pack a local integer into a binary search key, including embedded zeros.
+Private Function RttiKey(ByVal value As LongPtr, ByVal width As Long) As String
+  RttiKey = String$(width \ 2, vbNullChar)
+  WriteSlot StrPtr(RttiKey), value, width
+End Function
+
+'MSVC x64 TypeDescriptor -> Complete Object Locator -> vftable[-1].
+Private Function RttiTable(ByRef img As TRttiImage, ByVal decorated As String, ByVal adjustment As Long) As Long
+  Dim key As String, pos As Long, locator As Long, ref As Long, candidate As Long
+  key = StrConv(decorated & vbNullChar, vbFromUnicode)
+  pos = InStrB(1, img.Descriptors.Bytes, key, vbBinaryCompare)
+  If pos < 17 Then Exit Function
+  If InStrB(pos + 1, img.Descriptors.Bytes, key, vbBinaryCompare) <> 0 Then Exit Function
+  key = RttiKey(img.Descriptors.Rva + pos - 17, 4)
+  With img.Constants
+    pos = InStrB(13, .Bytes, key, vbBinaryCompare)
+    Do While pos > 0
+      locator = pos - 13
+      If locator Mod 4 = 0 And locator <= LenB(.Bytes) - 24 Then
+        Dim address As LongPtr
+        address = StrPtr(.Bytes) + locator
+        If ReadLong(address) = 1 And ReadLong(address + 4) = adjustment And ReadLong(address + 20) = .Rva + locator Then
+          Dim pointerKey As String
+          pointerKey = RttiKey(img.ImageBase + .Rva + locator, 8)
+          ref = InStrB(1, .Bytes, pointerKey, vbBinaryCompare)
+          Do While ref > 0
+            If (ref - 1) Mod 8 = 0 And ref <= LenB(.Bytes) - 15 Then
+              candidate = .Rva + ref + 7
+              If RttiSlot(img, candidate, 0) <> 0 Then
+                If RttiTable <> 0 Then
+                  RttiTable = 0
+                  Exit Function
+                End If
+                RttiTable = candidate
+              End If
+            End If
+            ref = InStrB(ref + 1, .Bytes, pointerKey, vbBinaryCompare)
+          Loop
+        End If
+      End If
+      pos = InStrB(pos + 1, .Bytes, key, vbBinaryCompare)
+    Loop
+  End With
+End Function
+
+Private Function RttiSlot(ByRef img As TRttiImage, ByVal table As Long, ByVal slot As Long) As Long
+  Dim offset As Long, address As LongPtr, i As Long
+  If table = 0 Then Exit Function
+  offset = table - img.Constants.Rva
+  If offset < 0 Or offset + (slot + 1) * 8 > LenB(img.Constants.Bytes) Then Exit Function
+  'Stop before crossing a shorter vtable into its neighbour.
+  For i = 0 To slot
+    address = ReadPtr(StrPtr(img.Constants.Bytes) + offset + i * 8)
+    If address < img.ImageBase + img.Code.Rva Then Exit Function
+    If address >= img.ImageBase + img.Code.Rva + LenB(img.Code.Bytes) Then Exit Function
+  Next
+  RttiSlot = CLng(address - img.ImageBase)
+End Function
+
+'Only search a caller with an exact x64 RUNTIME_FUNCTION start and bounded end.
+Private Function RttiBody(ByRef img As TRttiImage, ByVal caller As Long) As String
+  Dim lo As Long, hi As Long, midIndex As Long, entry As LongPtr, first As Long, last As Long
+  If caller < img.Code.Rva Then Exit Function
+  hi = LenB(img.Functions.Bytes) \ 12 - 1
+  Do While lo <= hi
+    midIndex = (lo + hi) \ 2
+    entry = StrPtr(img.Functions.Bytes) + midIndex * 12
+    first = ReadLong(entry)
+    If first = caller Then
+      last = ReadLong(entry + 4)
+      If last > first And last <= img.Code.Rva + LenB(img.Code.Bytes) Then
+        RttiBody = MidB$(img.Code.Bytes, first - img.Code.Rva + 1, last - first)
+      End If
+      Exit Function
+    ElseIf first < caller Then
+      lo = midIndex + 1
+    Else
+      hi = midIndex - 1
+    End If
+  Loop
+End Function
+
+Private Function RttiHex(ByVal digits As String) As String
+  Dim i As Long
+  For i = 1 To Len(digits) Step 2
+    RttiHex = RttiHex & ChrB$(CLng("&H" & Mid$(digits, i, 2)))
+  Next
+End Function
+
+Private Function RttiFollow(ByRef img As TRttiImage, ByVal caller As Long, ByVal path As String) As Long
+  Dim part As Variant, fields() As String
+  For Each part In Split(path, ";")
+    If caller = 0 Then Exit Function
+    fields = Split(part, "|")
+    caller = RttiTarget(img, caller, RttiHex(fields(0)), RttiHex(fields(1)), RttiHex(fields(2)))
+  Next
+  RttiFollow = caller
+End Function
+
+'Allow multiple sites only when they agree. rel32 is signed and relative to
+'the next instruction. Widen before addition to avoid a 32-bit overflow.
+Private Function RttiTarget(ByRef img As TRttiImage, ByVal caller As Long, ByVal prefix As String, ByVal suffix As String, ByVal guard As String) As Long
+  Dim body As String, pos As Long, operand As Long, target As LongPtr, codePos As Long
+  body = RttiBody(img, caller)
+  pos = InStrB(1, body, prefix, vbBinaryCompare)
+  Do While pos > 0
+    operand = pos - 1 + LenB(prefix)
+    If operand + 4 + LenB(suffix) <= LenB(body) Then
+      If LenB(suffix) = 0 Or InStrB(1, MidB$(body, operand + 5, LenB(suffix)), suffix, vbBinaryCompare) = 1 Then
+        target = CLngPtr(caller) + operand + 4 + ReadLong(StrPtr(body) + operand)
+        If target >= img.Code.Rva And target <= img.Code.Rva + LenB(img.Code.Bytes) - LenB(guard) Then
+          codePos = CLng(target - img.Code.Rva) + 1
+          If InStrB(1, MidB$(img.Code.Bytes, codePos, LenB(guard)), guard, vbBinaryCompare) = 1 Then
+            If RttiTarget <> 0 And RttiTarget <> target Then
+              RttiTarget = 0
+              Exit Function
+            End If
+            RttiTarget = CLng(target)
+          End If
+        End If
+      End If
+    End If
+    pos = InStrB(pos + 1, body, prefix, vbBinaryCompare)
+  Loop
+End Function
 
 Private Sub EnsureRuntime(Optional ByVal member As String = "GetVars")
   If This.Module <> 0 Then Exit Sub
