@@ -3717,9 +3717,14 @@
     "description": "Expose a VBA handler through an independent IEnumVARIANT or IDispatch pointer on Windows x64.",
     "remarks": [
       "Experimental. Keep every reference on the VBA thread and release it before project reset or unload.",
-      "AddressOf requires a standard module. No startup code, type library registration or VBOM access is needed."
+      "AddressOf requires a standard module. No startup code, type library registration or VBOM access is needed.",
+      "Import tests/stdCOMBridgeExample.cls to preserve NewEnum's hidden VB_UserMemId = -4. Run these procedures in a standard module."
     ],
-    "examples": [],
+    "examples": [
+      "```vb\r\nPublic Sub DemoLazyEnumeration()\r\n  Dim squares As New stdCOMBridgeExample, item As Variant\r\n  For Each item In squares\r\n    Debug.Print item                      '1, 4\r\n    If item = 4 Then Exit For\r\n  Next\r\n  Debug.Print squares.Reads               '2 items requested\r\nEnd Sub\r\n```",
+      "```vb\r\nPublic Sub DemoBridgeDispatch()\r\n  Dim obj As Object\r\n  Set obj = stdCOMBridge.CreateDispatch(New stdCOMBridgeExample)\r\n  Debug.Print obj.Power(2, 3)             '8\r\n  obj.Count = 3\r\n  Debug.Print obj.Count                   '3\r\nEnd Sub\r\n```",
+      "```vb\r\nPublic Sub DemoEnumerableDispatch()\r\n  Dim obj As Object, item As Variant\r\n  Set obj = stdCOMBridge.CreateDispatch(New stdCOMBridgeExample, enumerable:=True)\r\n  obj.Count = 3\r\n  For Each item In obj\r\n    Debug.Print obj.Power(item, 2)        '1, 16, 81\r\n  Next\r\nEnd Sub\r\n```"
+    ],
     "devNotes": [],
     "todos": [],
     "requires": [],

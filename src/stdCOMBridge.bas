@@ -5,6 +5,36 @@ Attribute VB_Name = "stdCOMBridge"
 '@aidesc Codex wrote the COM adapters, callback contracts and lifetime management.
 '@remark Experimental. Keep every reference on the VBA thread and release it before project reset or unload.
 '@remark AddressOf requires a standard module. No startup code, type library registration or VBOM access is needed.
+'@remark Import tests/stdCOMBridgeExample.cls to preserve NewEnum's hidden VB_UserMemId = -4. Run these procedures in a standard module.
+'@example ```vb
+'Public Sub DemoLazyEnumeration()
+'  Dim squares As New stdCOMBridgeExample, item As Variant
+'  For Each item In squares
+'    Debug.Print item                      '1, 4
+'    If item = 4 Then Exit For
+'  Next
+'  Debug.Print squares.Reads               '2 items requested
+'End Sub
+'```
+'@example ```vb
+'Public Sub DemoBridgeDispatch()
+'  Dim obj As Object
+'  Set obj = stdCOMBridge.CreateDispatch(New stdCOMBridgeExample)
+'  Debug.Print obj.Power(2, 3)             '8
+'  obj.Count = 3
+'  Debug.Print obj.Count                   '3
+'End Sub
+'```
+'@example ```vb
+'Public Sub DemoEnumerableDispatch()
+'  Dim obj As Object, item As Variant
+'  Set obj = stdCOMBridge.CreateDispatch(New stdCOMBridgeExample, enumerable:=True)
+'  obj.Count = 3
+'  For Each item In obj
+'    Debug.Print obj.Power(item, 2)        '1, 16, 81
+'  Next
+'End Sub
+'```
 
 Option Explicit
 Option Private Module
